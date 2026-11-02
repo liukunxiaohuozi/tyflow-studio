@@ -190,7 +190,7 @@ export const resultJsonSchema = {
       },
     },
   },
-  required: ["summary", "checks"],
+  required: ["summary", "commitSummary", "checks"],
 };
 export const resultSchema = z.object({
   summary: z.string(),
