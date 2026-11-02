@@ -402,6 +402,61 @@ test("a failed recheck never reuses a previous successful current result", async
   expect(result.status).toBe("failed");
   expect(result.error).toContain("未能确认");
 });
+
+test("startup keeps only the active and previous managed versions and removes consumed downloads", () => {
+  const versions = path.join(root, "updates", "versions");
+  const downloads = path.join(root, "updates", "downloads");
+  const stale = path.join(versions, "0.3.1-stale");
+  const previous = path.join(versions, "0.3.2-previous");
+  const active = path.join(versions, "0.3.3-active");
+  for (const directory of [stale, previous, active]) {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "TingYun Studio.exe"), "fixture");
+  }
+  fs.mkdirSync(downloads, { recursive: true });
+  const consumed = path.join(downloads, "consumed.zip");
+  const orphan = path.join(downloads, "orphan.zip");
+  fs.writeFileSync(consumed, "consumed");
+  fs.writeFileSync(orphan, "orphan");
+  fs.mkdirSync(path.join(root, "updates"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "updates", "state.json"),
+    JSON.stringify({
+      active: {
+        executable: path.join(active, "TingYun Studio.exe"),
+        version: "0.3.3",
+      },
+      previous: {
+        executable: path.join(previous, "TingYun Studio.exe"),
+        version: "0.3.2",
+      },
+      downloaded: {
+        version: "0.3.3",
+        asset: {
+          platform: "win32",
+          arch: "x64",
+          name: "studio.zip",
+          url: packageUrl,
+          sha256: "0".repeat(64),
+          size: 1,
+        },
+        file: consumed,
+      },
+    }),
+  );
+
+  installedManager("0.3.3", path.join(active, "TingYun Studio.exe"));
+
+  expect(fs.existsSync(stale)).toBe(false);
+  expect(fs.existsSync(previous)).toBe(true);
+  expect(fs.existsSync(active)).toBe(true);
+  expect(fs.readdirSync(downloads)).toEqual([]);
+  expect(
+    JSON.parse(
+      fs.readFileSync(path.join(root, "updates", "state.json"), "utf8"),
+    ).downloaded,
+  ).toBeUndefined();
+});
 test("downloads a matching package and persists its verified identity across restarts", async () => {
   const manager = fixture();
   expect((await manager.check()).status).toBe("available");
@@ -488,7 +543,7 @@ test("tampered downloads are rejected before OS extraction", async () => {
   await expect(manager.prepareActivation()).rejects.toThrow("已变化");
 });
 (process.platform === "win32" ? test : test.skip)(
-  "activates side-by-side and rolls back without overwriting user configuration",
+  "activates a bounded update and rolls back without overwriting user configuration",
   async () => {
     const manager = fixture();
     await manager.download();
@@ -499,6 +554,7 @@ test("tampered downloads are rejected before OS extraction", async () => {
     const installed = await manager.prepareActivation();
     expect(fs.existsSync(installed.executable)).toBe(true);
     manager.select(installed);
+    expect(fs.readdirSync(path.join(root, "updates", "downloads"))).toEqual([]);
     expect(await manager.prepareActivation(true)).toEqual({
       executable: path.join(root, "original.exe"),
       version: "0.3.0",

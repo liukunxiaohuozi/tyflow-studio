@@ -132,8 +132,8 @@ export function UpdatePanel({
       <h2>{I18nT("内部客户端更新", "Internal app updates")}</h2>
       <p>
         {I18nT(
-          "可边开发边下载；启用更新前需要完成或停止运行和排队任务。旧版本保留，配置与任务历史继续使用。",
-          "Download while developing. Finish or stop running and queued tasks before activation. Previous versions, settings and history are retained.",
+          "可边开发边下载；启用更新前需要完成或停止运行和排队任务。仅保留上一个版本供回退，配置与任务历史继续使用。",
+          "Download while developing. Finish or stop running and queued tasks before activation. Only the previous version is retained for rollback; settings and history continue to be used.",
         )}
       </p>
       <Field

@@ -102,7 +102,7 @@ async function main() {
             "ZIP validation",
             "native extraction",
             "app and skill versions",
-            "side-by-side installation",
+            "bounded current-and-previous installation",
             "rollback selection",
             "user-data preservation",
           ],

@@ -142,6 +142,7 @@ export class UpdateManager {
       this.state = {};
     }
     this.info = { status: "idle", currentVersion: options.version };
+    if (this.pruneUpdateArtifacts()) this.save();
   }
   status(): UpdateInfo {
     return {
@@ -153,6 +154,86 @@ export class UpdateManager {
   }
   private save() {
     atomicJson(this.stateFile, this.state);
+  }
+  private isInside(root: string, target: string) {
+    const relative = path.relative(path.resolve(root), path.resolve(target));
+    return Boolean(
+      relative && !relative.startsWith("..") && !path.isAbsolute(relative),
+    );
+  }
+  private managedVersionDirectory(executable: string) {
+    const root = path.join(this.options.directory, "updates", "versions");
+    if (!this.isInside(root, executable)) return undefined;
+    const [directory] = path
+      .relative(root, path.resolve(executable))
+      .split(path.sep);
+    return directory ? path.join(root, directory) : undefined;
+  }
+  private removeManaged(target: string, root: string) {
+    if (!this.isInside(root, target)) return;
+    try {
+      fs.rmSync(target, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    } catch {
+      // The running executable may still be locked. A later startup retries.
+    }
+  }
+  private pruneUpdateArtifacts(consumeDownloaded = false) {
+    let stateChanged = false;
+    const downloads = path.join(this.options.directory, "updates", "downloads");
+    const downloaded = this.state.downloaded;
+    let retainedDownload: string | undefined;
+    if (downloaded && !consumeDownloaded) {
+      try {
+        if (
+          newer(downloaded.version, this.options.version) &&
+          this.isInside(downloads, downloaded.file) &&
+          fs.existsSync(downloaded.file)
+        )
+          retainedDownload = path.resolve(downloaded.file);
+        else {
+          this.removeManaged(downloaded.file, downloads);
+          delete this.state.downloaded;
+          stateChanged = true;
+        }
+      } catch {
+        delete this.state.downloaded;
+        stateChanged = true;
+      }
+    } else if (downloaded) {
+      this.removeManaged(downloaded.file, downloads);
+      delete this.state.downloaded;
+      stateChanged = true;
+    }
+    if (fs.existsSync(downloads))
+      for (const entry of fs.readdirSync(downloads)) {
+        const target = path.join(downloads, entry);
+        if (path.resolve(target) !== retainedDownload)
+          this.removeManaged(target, downloads);
+      }
+
+    const versions = path.join(this.options.directory, "updates", "versions");
+    const retainedVersions = new Set<string>();
+    for (const executable of [
+      this.options.executable,
+      this.state.active?.executable,
+      this.state.previous?.executable,
+    ]) {
+      if (!executable || retainedVersions.size >= 2) continue;
+      const directory = this.managedVersionDirectory(executable);
+      if (directory) retainedVersions.add(path.resolve(directory));
+    }
+    if (fs.existsSync(versions))
+      for (const entry of fs.readdirSync(versions)) {
+        const target = path.join(versions, entry);
+        if (!retainedVersions.has(path.resolve(target)))
+          this.removeManaged(target, versions);
+      }
+    return stateChanged;
   }
   private safeError(error: unknown) {
     let secret = "";
@@ -469,6 +550,7 @@ export class UpdateManager {
       version: this.options.version,
     };
     this.state.active = installed;
+    this.pruneUpdateArtifacts(true);
     this.save();
   }
   preferredExecutable() {
@@ -504,6 +586,7 @@ export class UpdateManager {
       executable: this.options.executable,
       version: this.options.version,
     };
+    this.pruneUpdateArtifacts();
     this.save();
     return undefined;
   }
