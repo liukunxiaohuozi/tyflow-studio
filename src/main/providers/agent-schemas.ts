@@ -118,6 +118,11 @@ export const resultJsonSchema = {
   additionalProperties: false,
   properties: {
     summary: string,
+    commitSummary: {
+      ...text(1, 200),
+      description:
+        "Concise Chinese semantic description of what the final code diff actually fixes or implements. Ground it only in the completed diff. Do not copy the user title, list file names, mention tests/checks, or add a conventional-commit prefix.",
+    },
     checks: {
       type: "array",
       items: {
@@ -189,6 +194,7 @@ export const resultJsonSchema = {
 };
 export const resultSchema = z.object({
   summary: z.string(),
+  commitSummary: z.string().min(1).max(200).optional(),
   checks: z
     .array(
       z.object({

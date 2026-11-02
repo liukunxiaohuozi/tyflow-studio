@@ -329,6 +329,8 @@ export interface Task extends TaskInput {
   error?: string;
   stage?: Stage;
   checks: CheckResult[];
+  /** Concise semantic description derived from the completed implementation diff. */
+  commitSummary?: string;
   gateReviews?: {
     traceability?: CheckResult[];
     evidence?: CheckResult[];

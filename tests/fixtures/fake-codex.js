@@ -161,6 +161,7 @@ process.stdin.on("end", () => {
         },
         development: {
           summary: "Fixture implementation completed",
+          commitSummary: "实现受控任务文件更新",
           checks: [
             {
               name: "fixture developer check",

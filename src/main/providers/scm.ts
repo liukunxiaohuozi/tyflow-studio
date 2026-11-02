@@ -39,6 +39,9 @@ const LIMIT = 2 * 1024 * 1024;
 const CONVENTIONAL_COMMIT =
   /^(?:\p{Extended_Pictographic}\ufe0f?\s*)?(?:revert:\s*)?(?:feat|fix|docs|ui|chore|locale|refactor|perf|workflow|build|ci|typos|tests|types|wip|release|dep)(?:\([^)\r\n]+\))?!?:\s+\S/iu;
 
+type ChangedFile = Awaited<ReturnType<typeof changedFilesSince>>[number];
+type ObjectiveCommit = { type: "fix" | "feat"; summary?: string };
+
 function commitSubject(message: string) {
   const sanitized = message.replace(/[\r\n\0]+/g, " ").trim();
   if (!sanitized) throw new Error("提交说明不能为空");
@@ -47,6 +50,57 @@ function commitSubject(message: string) {
       ? sanitized
       : `chore(studio): ${sanitized}`
   ).slice(0, 200);
+}
+
+function objectiveCommitMessage(
+  intent: ObjectiveCommit,
+  changes: ChangedFile[],
+) {
+  const facts = [...changes].sort((left, right) =>
+    left.path.localeCompare(right.path),
+  );
+  if (!facts.length) throw new Error("本次开发没有可提交的代码修改");
+  const actions = new Set(
+    facts.map((file) =>
+      file.changeType === "untracked" ? "added" : file.changeType,
+    ),
+  );
+  const action =
+    actions.size === 1
+      ? ({
+          added: "add",
+          modified: "modify",
+          deleted: "delete",
+          renamed: "rename",
+          unknown: "update",
+        }[[...actions][0]] ?? "update")
+      : "update";
+  const semanticSummary = intent.summary
+    ?.replace(/[\r\n\0]+/g, " ")
+    .replace(/^(?:feat|fix)(?:\([^)]+\))?!?:\s*/i, "")
+    .trim();
+  const subject = commitSubject(
+    semanticSummary
+      ? `${intent.type}: ${semanticSummary}`
+      : facts.length === 1
+        ? `${intent.type}: ${action} ${facts[0].path}`
+        : `${intent.type}: ${action} ${facts.length} files`,
+  );
+  const labels: Record<ChangedFile["changeType"], string> = {
+    added: "added",
+    modified: "modified",
+    deleted: "deleted",
+    renamed: "renamed",
+    untracked: "added",
+    unknown: "updated",
+  };
+  return {
+    subject,
+    body: [
+      "Actual changes:",
+      ...facts.map((file) => `- ${labels[file.changeType]} ${file.path}`),
+    ].join("\n"),
+  };
 }
 
 async function run(
@@ -650,7 +704,7 @@ export async function commitAndPush(
   project: Project,
   secret: string | undefined,
   branch: string,
-  message: string,
+  message: string | ObjectiveCommit,
   developer: { name: string; email: string },
   existingCommit?: string,
   onCommitted?: (value: {
@@ -662,7 +716,6 @@ export async function commitAndPush(
   includePaths?: string[],
 ): Promise<{ commit: string; branch: string; remote: string }> {
   safeReference(branch);
-  const subject = commitSubject(message);
   return withGitAccess(
     project,
     secret,
@@ -711,6 +764,10 @@ export async function commitAndPush(
           : changes;
         if (!selectedChanges.length)
           throw new Error("本次开发没有可提交的代码修改");
+        const commitMessage =
+          typeof message === "string"
+            ? { subject: commitSubject(message), body: undefined }
+            : objectiveCommitMessage(message, selectedChanges);
         if (selectedPaths) {
           const pathspecs = selectedPaths.map((file) => `:(literal)${file}`);
           const untracked = selectedChanges
@@ -733,7 +790,8 @@ export async function commitAndPush(
               "commit",
               "--only",
               "-m",
-              subject,
+              commitMessage.subject,
+              ...(commitMessage.body ? ["-m", commitMessage.body] : []),
               "--",
               ...pathspecs,
             ],
@@ -778,7 +836,13 @@ export async function commitAndPush(
           ];
           await run(
             cwd,
-            [...identity, "commit", "-m", subject],
+            [
+              ...identity,
+              "commit",
+              "-m",
+              commitMessage.subject,
+              ...(commitMessage.body ? ["-m", commitMessage.body] : []),
+            ],
             executionEnv,
             120000,
           );

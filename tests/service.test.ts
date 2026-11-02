@@ -450,6 +450,13 @@ test("acceptance commits only files changed by this task and leaves earlier loca
   expect(
     execFileSync(
       "git",
+      ["show", "-s", "--format=%s", accepted.delivery!.commit],
+      { cwd: repository, encoding: "utf8", windowsHide: true },
+    ).trim(),
+  ).toBe("fix: 实现受控任务文件更新");
+  expect(
+    execFileSync(
+      "git",
       ["show", `${accepted.delivery!.commit}:local-proxy.cjs`],
       { cwd: repository, encoding: "utf8", windowsHide: true },
     ).trim(),
@@ -2038,7 +2045,11 @@ test("Git push failure retries delivery only and never creates another commit", 
   );
   const commitAndPush = jest.fn(GitSCMProvider.commitAndPush);
   commitAndPush.mockImplementationOnce(async (...args) => {
-    const [project, , branch, title, , , onCommitted] = args;
+    const [project, , branch, requestedMessage, , , onCommitted] = args;
+    const title =
+      typeof requestedMessage === "string"
+        ? requestedMessage
+        : `${requestedMessage.type}: update delivery files`;
     git("add", "--all");
     git("commit", "-m", title);
     onCommitted?.({

@@ -223,6 +223,32 @@ test("normalizes a generated task title for conventional commit hooks", async ()
   );
 });
 
+test("builds a semantic commit subject and factual body from the completed change instead of a user problem statement", async () => {
+  fs.writeFileSync(
+    path.join(local, "objective-change.ts"),
+    "export const value = 1;\n",
+  );
+
+  const delivered = await commitAndPush(
+    project,
+    undefined,
+    "main",
+    { type: "fix", summary: "修复指标切换时名称被清空" },
+    { name: "Fixture", email: "fixture@example.invalid" },
+    undefined,
+    undefined,
+    {},
+    ["objective-change.ts"],
+  );
+
+  expect(git(local, "show", "-s", "--format=%s", delivered.commit)).toBe(
+    "fix: 修复指标切换时名称被清空",
+  );
+  expect(git(local, "show", "-s", "--format=%b", delivered.commit)).toBe(
+    "Actual changes:\n- added objective-change.ts",
+  );
+});
+
 test("fetches every remote branch without letting conflicting remote tags block synchronization", async () => {
   const head = git(local, "rev-parse", "HEAD");
   git(seed, "branch", "feature/remote-only");

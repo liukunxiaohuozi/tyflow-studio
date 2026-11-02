@@ -922,7 +922,10 @@ export class StudioService {
                 project,
                 this.vault.get("git:" + project.id),
                 branch,
-                `${task.kind === "bug" ? "fix" : "feat"}(studio): ${task.title}`,
+                {
+                  type: task.kind === "bug" ? "fix" : "feat",
+                  summary: task.commitSummary,
+                },
                 settings.developer,
                 task.delivery?.commit,
                 (committed) => {
@@ -2133,7 +2136,7 @@ export class StudioService {
               (checksOnly
                 ? "DEVELOPMENT CHECKS ONLY. The implementation is already saved. Do not edit any source, tests, config or dependency files; do not repeat implementation or assessment. Inspect the existing diff, then execute focused read-only regression assertions against the confirmed requirement. Use an existing targeted test or an inline assertion with independently stated expected outcomes. Syntax/lint/git-diff alone are quality checks, not functional regression proof. Do not start browsers/services, commit, push or install dependencies. Preserve failed checks honestly; mark explicitly deferred user browser review as purpose manual. Return purpose regression only for actual requirement assertions with command evidence and exitCode 0. If required proof cannot run, report blocked or unexecuted with the specific reason."
                 : developmentInstructions(task, directFix)) +
-              `\nExecution scope record:\n${JSON.stringify(task.snapshot!.plan)}\nPrior failed checks (evidence only): ${JSON.stringify(priorFailures)}`,
+              `\nExecution scope record:\n${JSON.stringify(task.snapshot!.plan)}\nPrior failed checks (evidence only): ${JSON.stringify(priorFailures)}\nBefore returning, inspect the final code diff and set commitSummary to one concise Chinese statement of the behavior actually implemented or the defect actually fixed. Ground it only in the final diff. Do not copy the user title, list file names, mention tests/checks, or include a feat/fix prefix.`,
             resultJsonSchema,
             signal,
           ),
@@ -2208,6 +2211,22 @@ export class StudioService {
               ? `开发检查失败：${developmentResult.failures.join("、")}。代码已保留，尚未确认开发完成；查看具体检查结果后处理。`
               : `开发验证尚未完成：${developmentResult.pending.join("、")}。代码已保留；需完成这些检查后才能进入验收，不要求你代替开发验证。`,
           );
+        }
+        if (!checksOnly) {
+          const commitSummary = report.commitSummary?.trim();
+          const normalized = (value: string) =>
+            value.replace(/[\s。！？!?]+/g, "").toLowerCase();
+          const copiedInput = [
+            task.title,
+            task.description.trim().split(/\r?\n/)[0] ?? "",
+          ].some(
+            (value) =>
+              value.trim() &&
+              commitSummary &&
+              normalized(value) === normalized(commitSummary),
+          );
+          task.commitSummary =
+            commitSummary && !copiedInput ? commitSummary : undefined;
         }
         return report;
       },
