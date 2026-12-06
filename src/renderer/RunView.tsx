@@ -1299,7 +1299,12 @@ export default function RunView({
                         : I18nT("重新执行开发检查", "Rerun development checks")}
                     </button>
                   )}
-                  <button disabled={busy} onClick={() => void action("retry")}>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void action("retry", { developmentChecksOnly: false })
+                    }
+                  >
                     <RotateCcw size={15} />
                     {canRecheckDevelopment(task)
                       ? I18nT("重新修复", "Retry implementation")

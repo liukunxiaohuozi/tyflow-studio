@@ -314,7 +314,11 @@ export interface Task extends TaskInput {
     idleTimeoutMs?: number;
   };
   developmentTiming?: DevelopmentTiming;
-  executionIntent?: { directFix: boolean; forceTests: boolean };
+  executionIntent?: {
+    directFix: boolean;
+    forceTests: boolean;
+    developmentChecksOnly?: boolean;
+  };
   workspace?: {
     directory: string;
     sourceDirectory: string;

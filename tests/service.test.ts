@@ -2628,7 +2628,7 @@ test("reported implementation failures are code failures, not Agent transport fa
   );
 });
 
-test("missing regression evidence remains incomplete and can recover with checks-only without reimplementation", async () => {
+test.each(["explicit", "paused", "supplement"])("missing regression evidence recovers without reimplementation (%s)", async (recovery) => {
   const task = await ready();
   configure({
     developmentFiles: {
@@ -2636,6 +2636,7 @@ test("missing regression evidence remains incomplete and can recover with checks
     },
     result: {
       summary: "saved, syntax only",
+      commitSummary: recovery === "supplement" ? undefined : "保留已实现的行为",
       checks: [
         {
           name: "syntax",
@@ -2650,9 +2651,18 @@ test("missing regression evidence remains incomplete and can recover with checks
   const incomplete = await status(task.id, "failed");
   expect(incomplete.failure?.code).toBe("DEVELOPMENT_VALIDATION_INCOMPLETE");
   const content = fs.readFileSync(path.join(repository, "verify.cjs"), "utf8");
+  if (recovery === "paused") {
+    configure({ delay: 30000 });
+    await service.action(task.id, "retry", { developmentChecksOnly: true });
+    await until(() => calls().length === 3);
+    await service.action(task.id, "pause");
+    const paused = await status(task.id, "stopped");
+    expect(paused.executionIntent?.developmentChecksOnly).toBe(true);
+  }
   configure({
     result: {
       summary: "focused behavior asserted",
+      commitSummary: "实现任务所需的受控行为",
       checks: [
         {
           name: "requirement regression",
@@ -2672,23 +2682,30 @@ test("missing regression evidence remains incomplete and can recover with checks
       ],
     },
   });
-  await service.action(task.id, "retry", { developmentChecksOnly: true });
+  await service.action(
+    task.id,
+    "retry",
+    recovery === "supplement"
+      ? { supplement: { text: "Focused fixture is available", revisePlan: false } }
+      : recovery === "explicit"
+        ? { developmentChecksOnly: true }
+        : undefined,
+  );
   const completed = await status(task.id, "waiting-review");
   expect(completed.failure).toBeUndefined();
+  expect(completed.commitSummary).toBe(
+    recovery === "supplement" ? "实现任务所需的受控行为" : "保留已实现的行为",
+  );
   expect(fs.readFileSync(path.join(repository, "verify.cjs"), "utf8")).toBe(
     content,
   );
-  expect(calls().map((c) => c.stage)).toEqual([
-    "analysis",
-    "development",
-    "development",
-  ]);
-  expect(calls()[2].prompt).toContain("DEVELOPMENT CHECKS ONLY");
-  expect(completed.runs?.map((r) => r.status)).toEqual([
-    "passed",
-    "failed",
-    "passed",
-  ]);
+  const requests = calls();
+  expect(requests.filter((request) => request.stage === "analysis")).toHaveLength(1);
+  const checks = requests.slice(2);
+  expect(checks).toHaveLength(recovery === "paused" ? 2 : 1);
+  for (const request of checks)
+    expect(request.prompt).toContain("DEVELOPMENT CHECKS ONLY");
+  expect(completed.runs?.at(-1)?.status).toBe("passed");
 });
 
 test("checks-only mutation is blocked and preserved rather than silently accepted or reverted", async () => {

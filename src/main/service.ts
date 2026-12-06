@@ -70,6 +70,7 @@ import {
   reconcilePlanBlockers,
 } from "../shared/plan-blockers";
 import { mergePlanAdditions } from "../shared/plan-revision";
+import { canRecheckDevelopment } from "../shared/development-checks";
 
 interface Credentials {
   available(): boolean;
@@ -773,14 +774,7 @@ export class StudioService {
     }
     if (
       options?.developmentChecksOnly &&
-      (action !== "retry" ||
-        task.stage !== "development" ||
-        !task.snapshot ||
-        ![
-          "DEVELOPMENT_CHECK_FAILED",
-          "DEVELOPMENT_VALIDATION_INCOMPLETE",
-          "DEVELOPMENT_EVIDENCE_INVALID",
-        ].includes(task.failure?.code ?? ""))
+      (action !== "retry" || !canRecheckDevelopment(task))
     )
       throw new Error("只有已保存代码的开发检查失败任务可以仅重跑开发检查");
     if (action === "retry" && task.failure?.checkpointId === "delivery:push") {
@@ -1095,6 +1089,12 @@ export class StudioService {
       };
     }
     const stage = this.workflow.stageFor(task, action);
+    const developmentChecksOnly =
+      action === "retry" &&
+      canRecheckDevelopment(task) &&
+      (options?.developmentChecksOnly ??
+        (task.executionIntent?.developmentChecksOnly === true ||
+          Boolean(options?.supplement)));
     if (
       stage === "development" &&
       !task.plan &&
@@ -1127,7 +1127,7 @@ export class StudioService {
     const forceTests =
       action === "repair" ||
       (action === "retry" && task.executionIntent?.forceTests === true);
-    task.executionIntent = { directFix, forceTests };
+    task.executionIntent = { directFix, forceTests, developmentChecksOnly };
     this.publish(task);
     if (options?.allowDirty && stage === "development")
       this.log(
@@ -1192,7 +1192,7 @@ export class StudioService {
                 controller.signal,
                 directFix,
                 options?.allowDirty === true,
-                options?.developmentChecksOnly === true,
+                developmentChecksOnly,
               );
             },
             test: () => this.test(task, controller.signal),
@@ -2330,6 +2330,22 @@ export class StudioService {
         });
         task.checks = report.checks;
         this.log(task, "development", report.summary);
+        if (!checksOnly || !task.commitSummary) {
+          const commitSummary = report.commitSummary?.trim();
+          const normalized = (value: string) =>
+            value.replace(/[\s。！？!?]+/g, "").toLowerCase();
+          const copiedInput = [
+            task.title,
+            task.description.trim().split(/\r?\n/)[0] ?? "",
+          ].some(
+            (value) =>
+              value.trim() &&
+              commitSummary &&
+              normalized(value) === normalized(commitSummary),
+          );
+          task.commitSummary =
+            commitSummary && !copiedInput ? commitSummary : undefined;
+        }
         const developmentResult = evaluateDevelopmentChecks(
           report.checks,
           task.autoTest
@@ -2363,22 +2379,6 @@ export class StudioService {
                   )}。代码已保留，尚未确认开发完成；展开失败项可查看命令、退出码和原始摘要。`
               : `开发验证尚未完成：${developmentResult.pending.join("、")}。代码已保留；需完成这些检查后才能进入验收，不要求你代替开发验证。`,
           );
-        }
-        if (!checksOnly) {
-          const commitSummary = report.commitSummary?.trim();
-          const normalized = (value: string) =>
-            value.replace(/[\s。！？!?]+/g, "").toLowerCase();
-          const copiedInput = [
-            task.title,
-            task.description.trim().split(/\r?\n/)[0] ?? "",
-          ].some(
-            (value) =>
-              value.trim() &&
-              commitSummary &&
-              normalized(value) === normalized(commitSummary),
-          );
-          task.commitSummary =
-            commitSummary && !copiedInput ? commitSummary : undefined;
         }
         return report;
       },

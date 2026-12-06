@@ -4,6 +4,7 @@ import { Modal, Notice } from "./components";
 import { I18nT } from "./i18n";
 import AttachmentImages, { isImageAttachment } from "./AttachmentImages";
 import { clipboardImageFiles, clipboardImageIssue } from "./clipboard-images";
+import { canRecheckDevelopment } from "../shared/development-checks";
 export default function SupplementDialog({
   api,
   task,
@@ -21,7 +22,8 @@ export default function SupplementDialog({
 }) {
   const [text, setText] = useState("");
   const [assets, setAssets] = useState<Task["assets"]>([]);
-  const [revisePlan, setRevisePlan] = useState(true);
+  const recheckDevelopment = canRecheckDevelopment(task);
+  const [revisePlan, setRevisePlan] = useState(!recheckDevelopment);
   const [busy, setBusy] = useState(false);
   const pasteLock = useRef(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -236,7 +238,12 @@ export default function SupplementDialog({
                 )
               : continueWith === "analyze"
                 ? I18nT("保存补充并继续分析", "Save and continue analysis")
-                : resume
+                : resume && recheckDevelopment
+                  ? I18nT(
+                      "保存补充并重跑开发检查",
+                      "Save and rerun development checks",
+                    )
+                  : resume
                   ? I18nT(
                       "保存补充并继续当前阶段",
                       "Save and resume current stage",

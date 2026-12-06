@@ -14,11 +14,13 @@ export const developmentProducedNoChanges = (task: Task) =>
     ),
   );
 export const canRecheckDevelopment = (task: Task) =>
-  task.status === "failed" &&
+  (task.status === "failed" || task.status === "stopped") &&
   task.stage === "development" &&
   Boolean(task.snapshot) &&
   !developmentProducedNoChanges(task) &&
-  recoverableDevelopmentChecks.includes(task.failure?.code ?? "");
+  task.failure?.code !== "DEVELOPMENT_CHECK_CHANGED_SOURCE" &&
+  (developmentValidationPending(task.failure?.code) ||
+    task.executionIntent?.developmentChecksOnly === true);
 export const canVerifyHistoricalQuality = (task: Task) =>
   canRecheckDevelopment(task) &&
   task.checks.some(
