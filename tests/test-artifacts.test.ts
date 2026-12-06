@@ -9,10 +9,25 @@ beforeEach(() => {
   fs.mkdirSync(path.join(root, "test-results/run/scan-workspace/src"), {
     recursive: true,
   });
+  fs.mkdirSync(path.join(root, ".planning/phases/03-external-increment"), {
+    recursive: true,
+  });
   fs.writeFileSync(path.join(root, "test-results/run/VERIFY.md"), "evidence");
   fs.writeFileSync(
     path.join(root, "test-results/run/scan-workspace/src/app.ts"),
     "copy",
+  );
+  fs.writeFileSync(
+    path.join(root, ".planning/phases/03-external-increment/IMPLEMENTATION.md"),
+    "workflow report",
+  );
+  fs.writeFileSync(
+    path.join(root, ".planning/phases/03-external-increment/jest-results.json"),
+    "{}",
+  );
+  fs.writeFileSync(
+    path.join(root, ".planning/phases/03-external-increment/jest.config.cjs"),
+    "module.exports = {};",
   );
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -28,6 +43,30 @@ test("only isolated untracked artifacts are allowed; source copies are not live 
       "untracked:hash",
     ),
   ).toBe(true);
+});
+test.each([
+  ".planning/phases/03-external-increment/IMPLEMENTATION.md",
+  ".planning/phases/03-external-increment/jest-results.json",
+  ".planning/phases/03-external-increment/jest.config.cjs",
+])("untracked workflow output %s is excluded from business changes", (file) => {
+  expect(isTestArtifact(root, file, "untracked")).toBe(true);
+});
+test.each([
+  ".planning/phases/03-external-increment/IMPLEMENTATION.md",
+  ".planning/phases/03-external-increment/jest-results.json",
+  ".planning/phases/03-external-increment/jest.config.cjs",
+])("tracked workflow file %s remains protected", (file) => {
+  expect(isTestArtifact(root, file, "modified")).toBe(false);
+});
+test.each([
+  ".planning/PROJECT.md",
+  ".planning/phases/03-external-increment/business.ts",
+  ".planning/phases/03-external-increment/custom.cjs",
+])("non-artifact planning path %s remains protected", (file) => {
+  const target = path.join(root, file);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, "business");
+  expect(isTestArtifact(root, file, "untracked")).toBe(false);
 });
 test.each(["modified", "added", "deleted", "renamed", "unknown"])(
   "%s files are never exempted by their evidence directory",

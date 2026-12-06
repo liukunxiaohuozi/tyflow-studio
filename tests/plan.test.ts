@@ -96,6 +96,21 @@ test("only invalid output is sent for one bounded correction without fabricated 
   expect(invoke.mock.calls[1][0]).toContain("read-only");
   expect(invoke.mock.calls[1][0]).toContain("Do not invent file paths");
 });
+test("incremental assessment repair does not request the complete previous plan", async () => {
+  const invalid = fixture();
+  invalid.planSteps[0].expectedFiles = [];
+  const invoke = jest
+    .fn()
+    .mockResolvedValueOnce(invalid)
+    .mockResolvedValueOnce(fixture());
+  await requestPlan(invoke, signal(), jest.fn(), { incremental: true });
+  expect(invoke.mock.calls[1][0]).toContain(
+    "Return only the corrected incremental additions",
+  );
+  expect(invoke.mock.calls[1][0]).not.toContain(
+    "Return the complete structured plan",
+  );
+});
 test("a still-invalid correction preserves the gate and supplies non-network guidance", async () => {
   const invalid = fixture();
   invalid.planSteps[0].expectedFiles = [];

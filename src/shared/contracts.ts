@@ -169,6 +169,8 @@ export interface CheckResult {
   purpose?: "implementation" | "regression" | "quality" | "manual";
   /** Only Studio may attach this after an independent baseline comparison. */
   historical?: { evidencePath: string; sha256: string; count: number };
+  /** Studio-only classification for visible, non-blocking check history. */
+  disposition?: "recovered" | "historical-advisory" | "deferred-to-test";
   qualityProof?: ResultReference;
   evidence?: Evidence[];
   covers?: string[];
@@ -256,6 +258,16 @@ export interface AssetDiff {
   changed: string[];
   unchanged: number;
 }
+export interface DevelopmentTiming {
+  /** First time this task entered development. Never reset by logs or retries. */
+  startedAt: string;
+  /** Accumulated active development and automated-test time. */
+  elapsedMs: number;
+  /** Present only while development or its automated checks are running. */
+  activeStartedAt?: string;
+  /** Most recent time development stopped, failed, or became ready for review. */
+  finishedAt?: string;
+}
 export interface Task extends TaskInput {
   intent?: {
     mode: TaskIntentMode;
@@ -279,6 +291,12 @@ export interface Task extends TaskInput {
     versionInfo?: string | null;
     traceabilityNotes?: string | null;
   };
+  /** Durable Codex sessions are isolated by stage so read-only assessment can
+   * never be resumed as a write-capable development turn (or vice versa). */
+  agentSessions?: Partial<
+    Record<Stage, { threadId: string; directory: string; updatedAt: string }>
+  >;
+  /** Legacy single-session metadata retained only for state-file migration. */
   agentSession?: { threadId: string; updatedAt: string };
   quickBaseline?: Record<string, string>;
   /** Hashes of files already dirty when current-checkout development began. */
@@ -295,6 +313,7 @@ export interface Task extends TaskInput {
     lastOutputAt: string;
     idleTimeoutMs?: number;
   };
+  developmentTiming?: DevelopmentTiming;
   executionIntent?: { directFix: boolean; forceTests: boolean };
   workspace?: {
     directory: string;
@@ -323,6 +342,8 @@ export interface Task extends TaskInput {
   plan?: Plan;
   planRevision: number;
   planFeedback?: string;
+  /** A supplement changed approved scope and must be replanned before development resumes. */
+  planRevisionPending?: boolean;
   approvedRevision?: number;
   baseCommit?: string;
   targetCommit?: string;
@@ -346,6 +367,9 @@ export interface Task extends TaskInput {
     text?: string;
     assetIds: string[];
     createdAt: string;
+    revisesPlan?: boolean;
+    /** Plan revision this supplement extends; used to batch pending additions. */
+    planRevision?: number;
   }[];
   snapshot?: {
     project: Project;
@@ -514,7 +538,11 @@ export interface StudioAPI {
       planFeedback?: string;
       allowDirty?: boolean;
       developmentChecksOnly?: boolean;
-      supplement?: { text?: string; assetIds?: string[] };
+      supplement?: {
+        text?: string;
+        assetIds?: string[];
+        revisePlan?: boolean;
+      };
     },
   ): Promise<Task>;
   codeDiff(id: string): Promise<CodeDiff>;

@@ -1,8 +1,10 @@
 import {
   evaluateDevelopmentChecks,
+  inferVerifiedTestCompanionStepIds,
+  reconcileAgentCheckOutcomes,
   unchangedQualityDiagnostics,
 } from "../src/main/development-checks";
-import type { CheckResult } from "../src/shared/contracts";
+import type { CheckResult, Plan } from "../src/shared/contracts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -44,6 +46,101 @@ const diagnostic = {
   column: 3,
   source: "const value = 1;",
 };
+
+const approvedPlan: Plan = {
+  summary: "Profiling update",
+  requirements: [
+    { id: "R01", text: "Create profiling", priority: "P0", source: "description" },
+  ],
+  planSteps: [
+    {
+      id: "P01",
+      title: "Profiling service",
+      covers: ["R01"],
+      expectedFiles: ["src/services/profiling.ts"],
+    },
+    {
+      id: "P02",
+      title: "Profiling pages",
+      covers: ["R01"],
+      expectedFiles: ["src/pages/Profiling/Create/index.tsx"],
+    },
+  ],
+  steps: ["Implement profiling"],
+  risks: [],
+  blockers: [],
+  testCases: [
+    {
+      id: "T01",
+      title: "Focused regression",
+      covers: ["R01"],
+      verifies: ["P01", "P02"],
+      priority: "P0",
+      steps: ["Run focused tests"],
+      expected: "Pass",
+    },
+  ],
+};
+
+const approvedRegression: CheckResult = {
+  name: "Profiling focused regression",
+  state: "passed",
+  purpose: "regression",
+  detail: "28 assertions passed",
+  covers: ["R01"],
+  verifies: ["P01", "P02"],
+  evidence: [
+    {
+      kind: "command",
+      command:
+        "npm run jest -- src/services/profiling.test.ts src/pages/Profiling/profiling.test.tsx",
+      exitCode: 0,
+      summary: "2 suites and 28 tests passed",
+    },
+  ],
+};
+
+test("new test companions are traced to nearby approved modules after focused regression passes", () => {
+  expect(
+    inferVerifiedTestCompanionStepIds({
+      file: "src/services/profiling.test.ts",
+      changeType: "untracked",
+      plan: approvedPlan,
+      checks: [approvedRegression],
+    }),
+  ).toEqual(["P01"]);
+  expect(
+    inferVerifiedTestCompanionStepIds({
+      file: "src/pages/Profiling/profiling.test.tsx",
+      changeType: "untracked",
+      plan: approvedPlan,
+      checks: [approvedRegression],
+    }),
+  ).toEqual(["P02"]);
+});
+
+test("test companion inference never widens unrelated, existing, or unverified changes", () => {
+  const infer = (
+    file: string,
+    changeType: "untracked" | "modified" = "untracked",
+    checks: CheckResult[] = [approvedRegression],
+  ) =>
+    inferVerifiedTestCompanionStepIds({
+      file,
+      changeType,
+      plan: approvedPlan,
+      checks,
+    });
+  expect(infer("src/other/unrelated.test.ts")).toEqual([]);
+  expect(infer("src/services/profiling.test.ts", "modified")).toEqual([]);
+  expect(infer("src/services/profiling.ts")).toEqual([]);
+  expect(infer("src/services/profiling.test.ts", "untracked", [])).toEqual([]);
+  expect(
+    infer("src/services/profiling.test.ts", "untracked", [
+      { ...approvedRegression, state: "failed" },
+    ]),
+  ).toEqual([]);
+});
 
 test("only identical narrow quality diagnostics are historical, not just equal counts", () => {
   expect(unchangedQualityDiagnostics([diagnostic], [diagnostic])).toBe(true);
@@ -134,6 +231,99 @@ test("real failures and unfinished regression checks block completion, manual ac
       },
     ]).outcome,
   ).toBe("completed");
+});
+
+test("a recovered sandbox launch attempt no longer blocks a successful regression", () => {
+  const checks = reconcileAgentCheckOutcomes(
+    [
+      regression,
+      {
+        name: "首次测试启动",
+        state: "failed",
+        purpose: "implementation",
+        detail: "首次同一 Jest 命令因沙箱 EPERM 失败；获准在沙箱外重试后通过。",
+        evidence: [
+          {
+            kind: "log",
+            exitCode: 1,
+            summary:
+              "EPERM: operation not permitted, lstat 'C:\\Users\\tingyun'",
+          },
+        ],
+      },
+    ],
+    { automatedTesting: true },
+  );
+  expect(checks[1]).toMatchObject({
+    state: "passed",
+    disposition: "recovered",
+  });
+  expect(evaluateDevelopmentChecks(checks).outcome).toBe("completed");
+});
+
+test("an unverified prior diagnostic stays visible but is not a current failure", () => {
+  const checks = reconcileAgentCheckOutcomes(
+    [
+      regression,
+      {
+        name: "此前增量类型检查",
+        state: "failed",
+        purpose: "quality",
+        detail: "此前记录的 12 条类型诊断未解决，本轮未重跑。",
+        evidence: [],
+      },
+    ],
+    { automatedTesting: true },
+  );
+  expect(checks[1]).toMatchObject({
+    state: "failed",
+    disposition: "historical-advisory",
+  });
+  expect(evaluateDevelopmentChecks(checks).outcome).toBe("completed");
+});
+
+test("a current typecheck failure with command evidence still blocks", () => {
+  const checks = reconcileAgentCheckOutcomes(
+    [
+      regression,
+      {
+        name: "类型检查",
+        state: "failed",
+        purpose: "quality",
+        detail: "当前类型检查发现错误。",
+        evidence: [
+          {
+            kind: "command",
+            command: "npm run typecheck",
+            exitCode: 2,
+            summary: "src/page.tsx(10,4): TS2322",
+          },
+        ],
+      },
+    ],
+    { automatedTesting: true },
+  );
+  expect(checks[1].disposition).toBeUndefined();
+  expect(evaluateDevelopmentChecks(checks).outcome).toBe("failed");
+});
+
+test("professional runtime checks are deferred only when automated testing follows", () => {
+  const runtime: CheckResult = {
+    name: "完整运行与专业验证",
+    state: "unexecuted",
+    purpose: "implementation",
+    detail: "浏览器自动化和真实接口运行链路留给专业验证。",
+    evidence: [],
+  };
+  const automated = reconcileAgentCheckOutcomes([regression, runtime], {
+    automatedTesting: true,
+  });
+  expect(automated[1].disposition).toBe("deferred-to-test");
+  expect(evaluateDevelopmentChecks(automated).outcome).toBe("completed");
+  const manual = reconcileAgentCheckOutcomes([regression, runtime], {
+    automatedTesting: false,
+  });
+  expect(evaluateDevelopmentChecks(manual).outcome).toBe("incomplete");
 });
 
 test("only a recoverable quality-only failure offers historical verification", () => {

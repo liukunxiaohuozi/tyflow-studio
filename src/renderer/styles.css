@@ -1499,6 +1499,38 @@ button.record-title {
 .check-result summary > .badge {
   margin-left: auto;
 }
+.check-cause-hint {
+  color: var(--primary);
+  font-size: 11px;
+}
+.check-detail-body {
+  display: grid;
+  gap: 10px;
+}
+.check-evidence-list {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 4px;
+}
+.check-evidence-item {
+  border-left: 3px solid var(--line);
+  padding: 8px 10px;
+  background: #f7f8fa;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.check-evidence-item > div {
+  display: flex;
+  gap: 6px;
+}
+.check-evidence-item p,
+.check-evidence-item pre {
+  margin: 6px 0 0;
+}
+.check-evidence-item pre.mono {
+  background: #172438;
+  color: #e6edf7;
+}
 .result-dot {
   width: 7px;
   height: 7px;
@@ -1577,6 +1609,17 @@ button.record-title {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+.log-repeat {
+  display: inline-flex;
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid #526176;
+  border-radius: 999px;
+  color: #c8d5e7;
+  font-size: 10px;
+  line-height: 18px;
+  white-space: nowrap;
+}
 .log-line.error > span:last-child {
   color: #ff9a8c;
 }
@@ -1597,6 +1640,9 @@ button.record-title {
 }
 .log-footer button {
   font-size: 11px;
+}
+.log-filter-hint {
+  color: #9aabba;
 }
 .snapshot {
   font-size: 12px;
@@ -2382,6 +2428,8 @@ main.run-workspace {
   gap: 8px;
   align-items: stretch;
   min-width: 0;
+  height: var(--run-layout-height, auto);
+  min-height: 360px;
 }
 .run-board,
 .run-log-board {
@@ -2393,6 +2441,12 @@ main.run-workspace {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.run-board {
+  overflow-y: auto;
 }
 .run-status-card {
   display: flex;
@@ -2498,8 +2552,8 @@ main.run-workspace {
 }
 .run-log-board .log-output {
   flex: 1;
-  min-height: 320px;
-  max-height: min(62vh, 560px);
+  min-height: 0;
+  max-height: none;
   margin: 0;
   border: 1px solid #243247;
   border-radius: 8px;
@@ -2584,6 +2638,15 @@ button.danger-ghost:hover:not(:disabled) {
   .run-layout,
   .run-secondary {
     grid-template-columns: 1fr;
+  }
+  .run-layout {
+    height: auto;
+    min-height: 0;
+  }
+  .run-board,
+  .run-log-board {
+    height: auto;
+    overflow: visible;
   }
   .run-log-board .log-output {
     min-height: 240px;
@@ -2905,6 +2968,21 @@ main.task-intake {
 }
 .recovery-panel .notice {
   overflow-wrap: anywhere;
+}
+.recovery-panel .recovery-message {
+  white-space: pre-line;
+}
+.recovery-check-causes {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: #ffffff80;
+}
+.recovery-panel .recovery-check-causes li {
+  display: list-item;
+  margin-left: 18px;
+  padding: 4px 0;
 }
 .browser-preparation-entry {
   display: flex;

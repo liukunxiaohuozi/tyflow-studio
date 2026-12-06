@@ -10,7 +10,6 @@ import { GitSCMProvider } from "../src/main/providers/scm";
 import { PolicyEngine } from "../src/main/policy";
 import type { Task, TaskInput } from "../src/shared/contracts";
 import type { BrowserProvider } from "../src/main/providers/browser";
-import { ProviderFailure } from "../src/main/workflow/failures";
 import { EvidenceStore } from "../src/main/evidence";
 import { qualityEnvironmentIdentity } from "../src/main/development-checks";
 import { createHash } from "node:crypto";
@@ -322,6 +321,160 @@ test("unchecked automated testing finishes text development for manual browser r
     "development",
   ]);
   expect(finished.logs.at(-1)?.message).toContain("浏览器");
+});
+
+test("a newly created focused test is admitted beside an approved module after its regression command passes", async () => {
+  configure({
+    analysisResults: [
+      {
+        summary: "Fixture assessment",
+        deliveryLevel: "L2",
+        orchestration: {
+          useTyflow: false,
+          useAutomatedTests: false,
+          verificationScope: "Focused service regression",
+          reason: "Fixture scope",
+        },
+        requirements: [
+          {
+            id: "R01",
+            text: "Update profiling service",
+            priority: "P0",
+            source: "description",
+          },
+        ],
+        planSteps: [
+          {
+            id: "P01",
+            title: "Update profiling service",
+            covers: ["R01"],
+            expectedFiles: ["src/services/profiling.ts"],
+          },
+        ],
+        steps: ["Update profiling service"],
+        risks: [],
+        blockers: [],
+        testCases: [
+          {
+            id: "T01",
+            title: "Profiling service regression",
+            covers: ["R01"],
+            verifies: ["P01"],
+            priority: "P0",
+            steps: ["Run the focused service test"],
+            expected: "Regression passes",
+          },
+        ],
+      },
+    ],
+    developmentFiles: {
+      "src/services/profiling.ts": "export const profiling = true;\n",
+      "src/services/profiling.test.ts": "// focused regression\n",
+    },
+    result: {
+      summary: "Profiling service implemented",
+      checks: [
+        {
+          name: "Profiling focused regression",
+          purpose: "regression",
+          state: "passed",
+          detail: "Focused service assertions passed",
+          covers: ["R01"],
+          verifies: ["P01"],
+          evidence: [
+            {
+              kind: "command",
+              command: "npm test -- src/services/profiling.test.ts",
+              exitCode: 0,
+              summary: "Profiling service test passed",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const task = create();
+  await service.action(task.id, "analyze");
+  await status(task.id, "ready");
+  await service.action(task.id, "develop");
+  const finished = await status(task.id, "waiting-review");
+  expect(finished.failure).toBeUndefined();
+  expect(finished.gateReviews?.diff?.unplannedFiles).toEqual([]);
+  expect(finished.gateReviews?.diff?.uncoveredFiles).toEqual([]);
+  expect(
+    finished.gateReviews?.diff?.files.find(
+      (file) => file.path === "src/services/profiling.test.ts",
+    ),
+  ).toMatchObject({
+    relatedPlanSteps: ["P01"],
+    relatedRequirements: ["R01"],
+    relatedTests: ["T01"],
+    risk: "low",
+    reason: expect.stringContaining("成功的聚焦回归命令"),
+  });
+});
+
+test("an unverified or unrelated new test still fails the difference gate", async () => {
+  configure({
+    analysisResults: [
+      {
+        summary: "Narrow fixture assessment",
+        deliveryLevel: "L1",
+        orchestration: {
+          useTyflow: false,
+          useAutomatedTests: false,
+          verificationScope: "Fixture regression",
+          reason: "Narrow fixture scope",
+        },
+        requirements: [
+          {
+            id: "R01",
+            text: "Update fixture",
+            priority: "P0",
+            source: "description",
+          },
+        ],
+        planSteps: [
+          {
+            id: "P01",
+            title: "Update fixture",
+            covers: ["R01"],
+            expectedFiles: ["verify.cjs"],
+          },
+        ],
+        steps: ["Update fixture"],
+        risks: [],
+        blockers: [],
+        testCases: [
+          {
+            id: "T01",
+            title: "Fixture regression",
+            covers: ["R01"],
+            verifies: ["P01"],
+            priority: "P0",
+            steps: ["Run fixture"],
+            expected: "Fixture passes",
+          },
+        ],
+      },
+    ],
+    developmentFiles: {
+      "verify.cjs": "console.log('approved change')",
+      "src/other/unrelated.test.ts": "// unrelated test\n",
+    },
+  });
+  const task = create();
+  await service.action(task.id, "analyze");
+  await status(task.id, "ready");
+  await service.action(task.id, "develop");
+  const failed = await status(task.id, "failed");
+  expect(failed.failure).toMatchObject({
+    category: "policy",
+    code: "GATE_BLOCKED",
+  });
+  expect(failed.gateReviews?.diff?.unplannedFiles).toContain(
+    "src/other/unrelated.test.ts",
+  );
 });
 
 test("quick mode refuses another branch but continues on the current branch without touching prior dirty work", async () => {
@@ -1396,6 +1549,129 @@ test("failed development accepts supplemental text and evidence before retry wit
   expect(calls().at(-1)?.prompt).toContain(service.assets.filePath(asset.id));
 });
 
+test("a scope-changing supplement revises plan and test cases before development resumes", async () => {
+  configure({
+    analysisResults: [
+      assessmentFixture(false),
+      {
+        summary: "新增批量选择需求",
+        deliveryLevel: "L2",
+        orchestration: {
+          useTyflow: true,
+          useAutomatedTests: false,
+          verificationScope: "仅验证新增批量选择范围",
+          reason: "本次只补充批量选择能力",
+        },
+        requirements: [
+          {
+            id: "REQ-002",
+            text: "新增批量选择",
+            priority: "P1",
+            source: "manual",
+          },
+        ],
+        planSteps: [
+          {
+            id: "PLAN-007",
+            title: "实现批量选择",
+            covers: ["REQ-002"],
+            expectedFiles: ["verify.cjs"],
+          },
+        ],
+        steps: ["实现批量选择"],
+        risks: [],
+        blockers: [],
+        testCases: [
+          {
+            id: "CASE-002",
+            title: "批量选择与未选择数据",
+            covers: ["REQ-002"],
+            verifies: ["PLAN-007"],
+            priority: "P1",
+            steps: ["执行批量选择", "清空选择后执行操作"],
+            expected: "批量选择成功，未选择数据时给出正确反馈",
+          },
+        ],
+      },
+    ],
+  });
+  const planned = await ready();
+  const originalPlan = structuredClone(planned.plan!);
+  const originalRevision = planned.planRevision;
+  await service.action(planned.id, "develop");
+  const reviewed = await status(planned.id, "waiting-review");
+  const originalSnapshotAt = reviewed.snapshot!.at;
+
+  const pending = await service.action(planned.id, "supplement", {
+    supplement: {
+      text: "新增批量选择需求，并补充未选择数据时的测试用例。",
+      revisePlan: true,
+    },
+  });
+  expect(pending.status).toBe("draft");
+  expect(pending.planRevisionPending).toBe(true);
+  expect(pending.snapshot).toBeDefined();
+
+  await service.action(planned.id, "analyze");
+  const revised = await status(planned.id, "ready");
+  expect(revised.planRevision).toBe(originalRevision + 1);
+  expect(revised.planRevisionPending).toBe(false);
+  expect(calls().at(-1)?.prompt).toContain("新增批量选择需求");
+  expect(calls().at(-1)?.prompt).toContain(
+    "User-approved supplemental requirements",
+  );
+  expect(calls().at(-1)?.prompt).toContain("INCREMENTAL PLAN UPDATE ONLY");
+  expect(calls().at(-1)?.prompt).toContain(
+    "Do not repeat, rewrite, re-evaluate, remove, renumber, or replace",
+  );
+  expect(revised.plan?.requirements?.slice(0, -1)).toEqual(
+    originalPlan.requirements,
+  );
+  expect(revised.plan?.planSteps?.slice(0, -1)).toEqual(
+    originalPlan.planSteps,
+  );
+  expect(revised.plan?.testCases.slice(0, -1)).toEqual(
+    originalPlan.testCases,
+  );
+  expect(revised.plan?.requirements?.at(-1)?.id).toBe("REQ-002");
+  expect(revised.plan?.planSteps?.at(-1)?.id).toBe("PLAN-007");
+  expect(revised.plan?.testCases.at(-1)?.id).toBe("CASE-002");
+  expect(
+    revised.logs.some((log) =>
+      log.message.includes("原计划和原用例保持不变"),
+    ),
+  ).toBe(true);
+
+  await service.action(planned.id, "develop");
+  const resumed = await status(planned.id, "waiting-review");
+  expect(resumed.approvedRevision).toBe(resumed.planRevision);
+  expect(resumed.snapshot?.plan).toEqual(resumed.plan);
+  expect(resumed.snapshot?.at).not.toBe(originalSnapshotAt);
+  expect(
+    resumed.logs.some((log) =>
+      log.message.includes("补充后的开发计划与测试用例"),
+    ),
+  ).toBe(true);
+});
+
+test("multiple scope supplements are batched into one incremental assessment", async () => {
+  const planned = await ready();
+  const beforeCalls = calls().length;
+  await service.action(planned.id, "supplement", {
+    supplement: { text: "新增字段 A", revisePlan: true },
+  });
+  await service.action(planned.id, "supplement", {
+    supplement: { text: "补充字段 B 的空态", revisePlan: true },
+  });
+  expect(calls()).toHaveLength(beforeCalls);
+  await service.action(planned.id, "analyze");
+  const revised = await status(planned.id, "ready");
+  expect(calls()).toHaveLength(beforeCalls + 1);
+  expect(calls().at(-1)?.prompt).toContain("新增字段 A");
+  expect(calls().at(-1)?.prompt).toContain("补充字段 B 的空态");
+  expect(revised.planRevision).toBe(planned.planRevision + 1);
+});
+
 test("an active Bug repair can pause for evidence and resume without becoming a failure", async () => {
   configure({ delay: 10000 });
   const task = create({
@@ -1456,7 +1732,6 @@ test("testing refuses a generic passed report that omits the approved case even 
   expect(failed.error).toMatch(/覆盖不完整/);
   expect(failed.checks).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ name: "npm run test", state: "passed" }),
       expect.objectContaining({ name: "CASE-1", state: "blocked" }),
     ]),
   );
@@ -1597,7 +1872,6 @@ test("successful case evidence and actual HTTP readiness precede opening the pre
   const review = await status(task.id, "review");
   expect(review.checks).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ name: "npm run test", state: "passed" }),
       expect.objectContaining({ name: "Skill · CASE-1", state: "passed" }),
     ]),
   );
@@ -1764,7 +2038,7 @@ test("non-Bug assessment supports pause and supplementation without re-entering 
   ).toBe(2);
 });
 
-test("one failed case retries only that case and reuses passed engineering commands and cases", async () => {
+test("one failed case retries only that case and reuses passed case evidence", async () => {
   const planned = await ready();
   const caseOne = planned.plan!.testCases[0];
   planned.plan!.testCases.push({
@@ -1823,45 +2097,28 @@ test("one failed case retries only that case and reuses passed engineering comma
   expect(lastPrompt).not.toContain('"id":"CASE-1"');
   expect(
     recovered.checkpoints?.find((c) => c.id === "test:command:test"),
-  ).toMatchObject({ attempts: 1, reused: 1 });
+  ).toBeUndefined();
   expect(
     recovered.checkpoints?.find((c) => c.id === "test:case:CASE-1"),
   ).toMatchObject({ attempts: 1, reused: 1 });
   expect(recovered.runs?.filter((r) => r.stage === "test")).toHaveLength(2);
 });
 
-test("browser prerequisites stop before expensive checks and resume the same task with scoped tools", async () => {
+test("browser cases finish automated checks and wait for user review in the regular browser", async () => {
   const task = await developed();
-  // This scenario explicitly requires browser assertions, unlike source-only cases.
   task.snapshot!.plan.testCases[0].browsers = ["chrome"];
   store.putTask(task);
-  let prepared = false;
-  let browserSession = 1;
-  const release = jest.fn();
   const browser: BrowserProvider = {
-    action: jest.fn(async () => ({
-      url: "http://localhost:8000",
-      workspace: repository,
-      required: ["chrome" as const],
-      ready: prepared,
-      browsers: [],
-    })),
-    ready: jest.fn(async () => {
-      if (!prepared)
-        throw new ProviderFailure(
-          "environment",
-          "TEST_BROWSER_PREPARATION",
-          "请先完成测试准备",
-        );
+    action: jest.fn(async () => {
+      throw new Error("Dedicated browser actions must not run");
     }),
-    identity: () => ({ fixture: browserSession }),
+    ready: jest.fn(async () => {
+      throw new Error("Dedicated browser preparation must not run");
+    }),
+    identity: () => undefined,
     validateCheck: () => {},
-    lease: async () => ({
-      args: [],
-      env: { STUDIO_BROWSER_TOKEN: "fixture-browser-secret" },
-      secrets: ["fixture-browser-secret"],
-      prompt: "\nScoped fixture browser available.",
-      release,
+    lease: jest.fn(async () => {
+      throw new Error("Dedicated browser lease must not run");
     }),
     close: () => {},
   };
@@ -1874,59 +2131,27 @@ test("browser prerequisites stop before expensive checks and resume the same tas
     { browser },
   );
   await service.action(task.id, "test");
-  const pending = await status(task.id, "failed");
-  expect(pending.failure).toMatchObject({
-    code: "TEST_BROWSER_PREPARATION",
-    checkpointId: "test:browser-preparation",
-  });
+  const waiting = await status(task.id, "waiting-review");
+  expect(waiting.failure).toBeUndefined();
+  expect(waiting.testExecution?.conclusion).toBe("VERIFIED");
+  expect(waiting.checks).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: expect.stringContaining(
+          `用户验证 · ${task.snapshot!.plan.testCases[0].id}`,
+        ),
+        purpose: "manual",
+        state: "unexecuted",
+      }),
+    ]),
+  );
   expect(
-    pending.checkpoints?.some((c) => c.id.startsWith("test:command:")),
+    waiting.checkpoints?.some((c) => c.id === "test:browser-preparation"),
   ).toBe(false);
+  expect(browser.ready).not.toHaveBeenCalled();
+  expect(browser.action).not.toHaveBeenCalled();
+  expect(browser.lease).not.toHaveBeenCalled();
   expect(calls().map((c) => c.stage)).toEqual(["analysis", "development"]);
-  prepared = true;
-  configure({
-    log: "fixture-browser-secret must not persist",
-    result: {
-      summary: "Fixture page still needs confirmation",
-      checks: [
-        {
-          name: task.snapshot!.plan.testCases[0].id,
-          state: "blocked",
-          detail: "Fixture prerequisite",
-        },
-      ],
-    },
-  });
-  await service.action(task.id, "retry");
-  const recovered = await status(task.id, "failed");
-  expect(recovered.failure?.code).toBe("TEST_INCOMPLETE");
-  expect(calls().map((c) => c.stage)).toEqual([
-    "analysis",
-    "development",
-    "test",
-  ]);
-  expect(calls().at(-1)!.prompt).toContain("Scoped fixture browser available");
-  expect(
-    recovered.checkpoints?.find((c) => c.id === "test:browser-preparation"),
-  ).toMatchObject({ attempts: 2, status: "passed" });
-  expect(release).toHaveBeenCalledTimes(1);
-  expect(JSON.stringify(recovered)).not.toContain("fixture-browser-secret");
-  browserSession++;
-  prepared = false;
-  await service.action(task.id, "retry");
-  const reopened = await status(task.id, "failed");
-  expect(reopened.failure?.code).toBe("TEST_BROWSER_PREPARATION");
-  prepared = true;
-  configure({});
-  await service.action(task.id, "retry");
-  const reconfirmed = await status(task.id, "waiting-review");
-  expect(
-    reconfirmed.checkpoints?.find((c) => c.id === "test:command:test"),
-  ).toMatchObject({ attempts: 1, reused: 1 });
-  expect(calls().filter((c) => c.stage === "analysis")).toHaveLength(1);
-  expect(calls().filter((c) => c.stage === "development")).toHaveLength(1);
-  expect(calls().filter((c) => c.stage === "test")).toHaveLength(2);
-  expect(release).toHaveBeenCalledTimes(2);
 });
 
 test("test evidence and an isolated scan copy do not trip the business gate or invalidate passed checkpoints", async () => {
@@ -2004,7 +2229,7 @@ test.each(["blocked", "unexecuted"])(
     ]);
     expect(
       recovered.checkpoints?.find((c) => c.id === "test:command:test"),
-    ).toMatchObject({ attempts: 1, reused: 1 });
+    ).toBeUndefined();
     expect(recovered.testExecution?.conclusion).toBe("VERIFIED");
   },
 );
@@ -2336,11 +2561,9 @@ test("invalid plan file scope receives one read-only correction and stops before
   expect(result.snapshot).toBeUndefined();
   const requests = calls();
   expect(requests).toHaveLength(2);
-  expect(
-    requests.every(
-      (r) => r.stage === "analysis" && r.args.includes("read-only"),
-    ),
-  ).toBe(true);
+  expect(requests[0]).toMatchObject({ stage: "analysis" });
+  expect(requests[0].args).toContain("read-only");
+  expect(requests[1].args.slice(0, 2)).toEqual(["exec", "resume"]);
   expect(requests[1].prompt).toContain("planSteps.5.expectedFiles");
   expect(requests[1].prompt).toContain("pure verification");
   expect(

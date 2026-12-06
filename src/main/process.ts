@@ -275,7 +275,7 @@ export async function runCommand(
             ? "命令长时间无输出，已暂停执行并保留当前代码；可检查日志后重试"
             : reason === "TOTAL_TIMEOUT"
               ? "命令执行超时"
-              : `命令退出码 ${code}: ${stderr.slice(-1500)}`;
+              : `命令退出码 ${code}: ${[stderr.trim().slice(-1500), stdout.trim().slice(-1500)].filter(Boolean).join("\n")}`;
       return new ProcessExecutionError(
         reason,
         message,

@@ -26,6 +26,8 @@ export interface AgentRequest {
   signal: AbortSignal;
   log: (message: string, error?: boolean) => void;
   activity: (at: string, idleTimeoutMs: number) => void;
+  sessionId?: string;
+  onSession?: (threadId: string) => void;
 }
 export interface AgentProvider {
   invoke(request: AgentRequest): Promise<unknown>;
@@ -98,6 +100,13 @@ export class CodexAgentProvider implements AgentProvider {
     let eventFailure = "";
     let failedTurn = false;
     let readBlocked = false;
+    const execution = new AbortController();
+    const cancel = () => execution.abort();
+    request.signal.addEventListener("abort", cancel, { once: true });
+    if (request.signal.aborted) cancel();
+    let repeatedFailure: ProviderFailure | undefined;
+    let lastFailedCommand = "";
+    let repeatedCommands = 0;
     try {
       const networkEnvironment = await this.environment();
       const env = {
@@ -115,25 +124,43 @@ export class CodexAgentProvider implements AgentProvider {
       request.log(
         `${agent.version} · ${agent.command.executable} ${agent.command.args.join(" ")}${agent.fallback ? " · 已跳过旧版 CLI，使用检测到的最新兼容版本" : ""}`,
       );
+      const resume = Boolean(request.sessionId && agent.resumable);
+      if (request.sessionId && !agent.resumable)
+        request.log("当前 Codex CLI 不支持会话续接，本轮安全回退为新会话。", true);
+      if (resume)
+        request.log("继续当前任务的 Codex 会话；复用已读取的需求与源码上下文。");
+      const prompt = resume
+        ? `${request.prompt}\nContinue the existing Studio task. Return ONLY one valid JSON object matching THIS invocation's JSON schema (supersedes earlier response contracts):\n${JSON.stringify(request.schema)}\nDo not wrap it in markdown.`
+        : request.prompt;
       await runCommand(
         agent.command,
-        [
-          ...codexExecutionArgs(request.stage),
-          ...(request.tools?.args ?? []),
-          "--json",
-          "--ephemeral",
-          "--cd",
-          request.directory,
-          "--output-schema",
-          schema,
-          "--output-last-message",
-          output,
-          "-",
-        ],
+        resume
+          ? [
+              "exec",
+              "resume",
+              ...(request.tools?.args ?? []),
+              "--json",
+              "--output-last-message",
+              output,
+              request.sessionId!,
+              "-",
+            ]
+          : [
+              ...codexExecutionArgs(request.stage),
+              ...(request.tools?.args ?? []),
+              "--json",
+              "--cd",
+              request.directory,
+              "--output-schema",
+              schema,
+              "--output-last-message",
+              output,
+              "-",
+            ],
         {
           cwd: request.directory,
-          signal: request.signal,
-          input: request.prompt,
+          signal: execution.signal,
+          input: prompt,
           env,
           timeout: null,
           idleTimeout: idle,
@@ -146,8 +173,33 @@ export class CodexAgentProvider implements AgentProvider {
           onLine: (line, error) => {
             try {
               const event = JSON.parse(line);
-              if (event.type === "item.completed" && event.item) {
+              if (event.type === "thread.started") {
+                const threadId = event.thread_id ?? event.threadId;
+                if (typeof threadId === "string" && threadId.trim())
+                  request.onSession?.(threadId.trim());
+              } else if (event.type === "item.completed" && event.item) {
                 const item = event.item;
+                if (item.type === "file_change") {
+                  lastFailedCommand = "";
+                  repeatedCommands = 0;
+                } else if (item.type === "command_execution") {
+                  const failed = item.status === "failed" ||
+                    (typeof item.exit_code === "number" && item.exit_code !== 0);
+                  const signature = failed && typeof item.command === "string"
+                    ? JSON.stringify([item.command, item.exit_code, item.aggregated_output])
+                    : "";
+                  repeatedCommands = signature && signature === lastFailedCommand
+                    ? repeatedCommands + 1 : signature ? 1 : 0;
+                  lastFailedCommand = signature;
+                  if (repeatedCommands >= 3 && !repeatedFailure) {
+                    repeatedFailure = new ProviderFailure(
+                      "agent", "AGENT_NO_PROGRESS",
+                      "同一命令连续 3 次返回相同失败结果，已停止本轮 Agent，避免继续消耗 token。代码和检查点已保留；请根据失败命令修复环境或调整实现后继续。",
+                    );
+                    request.log(repeatedFailure.message, true);
+                    execution.abort();
+                  }
+                }
                 if (
                   request.stage === "analysis" &&
                   item.type === "command_execution" &&
@@ -190,15 +242,21 @@ export class CodexAgentProvider implements AgentProvider {
       );
       if (request.signal.aborted)
         throw new ProviderFailure("interrupted", "CANCELLED", "任务已停止");
+      if (repeatedFailure) throw repeatedFailure;
       if (eventFailure)
         throw new ProviderFailure(
           "agent",
-          isAgentNetworkFailure(eventFailure)
+          isUsageLimitFailure(eventFailure)
+            ? "USAGE_LIMIT"
+            : isAgentNetworkFailure(eventFailure)
             ? "NETWORK_LOST"
             : "AGENT_EVENT_FAILED",
-          isAgentNetworkFailure(eventFailure)
+          isUsageLimitFailure(eventFailure)
+            ? usageLimitMessage(eventFailure)
+            : isAgentNetworkFailure(eventFailure)
             ? agentNetworkMessage
             : eventFailure,
+          !isUsageLimitFailure(eventFailure),
         );
       if (readBlocked)
         throw new ProviderFailure(
@@ -239,6 +297,7 @@ export class CodexAgentProvider implements AgentProvider {
       if (error instanceof Error)
         error.message = redact(error.message, secrets);
       if (fs.existsSync(output)) fs.unlinkSync(output);
+      if (repeatedFailure && !request.signal.aborted) throw repeatedFailure;
       if (error instanceof ProcessExecutionError) {
         if (
           request.stage === "analysis" &&
@@ -250,9 +309,17 @@ export class CodexAgentProvider implements AgentProvider {
             "AGENT_READ_BLOCKED",
             readExecutionBlockedMessage,
           );
+        const combinedFailure = error.message + eventFailure;
+        if (isUsageLimitFailure(combinedFailure))
+          throw new ProviderFailure(
+            "agent",
+            "USAGE_LIMIT",
+            usageLimitMessage(combinedFailure),
+            false,
+          );
         const network =
           ["ABNORMAL_EXIT", "NETWORK_LOST"].includes(error.reason) &&
-          isAgentNetworkFailure(error.message + eventFailure);
+          isAgentNetworkFailure(combinedFailure);
         throw new ProviderFailure(
           error.reason === "CANCELLED"
             ? "interrupted"
@@ -266,6 +333,21 @@ export class CodexAgentProvider implements AgentProvider {
         );
       }
       throw error;
+    } finally {
+      request.signal.removeEventListener("abort", cancel);
     }
   }
+}
+
+export function isUsageLimitFailure(message: string) {
+  return /(?:hit|reached|exceeded).{0,30}usage limit|purchase more credits|try again at/i.test(
+    message,
+  );
+}
+
+export function usageLimitMessage(message: string) {
+  const reset = message.match(/try again at\s+([^"}\r\n]+)/i)?.[1]?.trim();
+  return reset
+    ? `Codex 额度已用尽，本任务代码、日志和检查点均已保留。额度预计在 ${reset} 恢复；恢复前重试只会再次失败。`
+    : "Codex 额度已用尽，本任务代码、日志和检查点均已保留。请在额度恢复后继续，恢复前重试只会再次失败。";
 }

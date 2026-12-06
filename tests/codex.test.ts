@@ -15,7 +15,7 @@ jest.mock("../src/main/process", () => ({
 }));
 const run = jest.mocked(runCommand);
 const compatibleHelp =
-  "--ignore-user-config --ephemeral --output-schema --approve-for-me";
+  "resume --ignore-user-config --ephemeral --output-schema --approve-for-me";
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -38,6 +38,7 @@ test("default Codex selects the newest compatible installation instead of the fi
   expect(result.command.executable).toBe("new-cli");
   expect(result.version).toBe("codex-cli 0.154.0-alpha.6.2");
   expect(result.fallback).toBe(true);
+  expect(result.resumable).toBe(true);
   expect(
     run.mock.calls.every(
       (call) =>

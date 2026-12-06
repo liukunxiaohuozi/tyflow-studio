@@ -14,7 +14,7 @@ if (process.argv.slice(2).join(" ") === "exec --help") {
   console.log(
     config.unsupported
       ? "--ephemeral --output-schema"
-      : "--ignore-user-config --ephemeral --output-schema --approve-for-me",
+      : "resume --ignore-user-config --ephemeral --output-schema --approve-for-me",
   );
   process.exit(0);
 }
@@ -33,13 +33,35 @@ process.stdin.on("end", () => {
   const args = process.argv.slice(2);
   const output = args[args.indexOf("--output-last-message") + 1];
   const schemaPath = args[args.indexOf("--output-schema") + 1];
-  const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
+  const resume = args[0] === "exec" && args[1] === "resume";
+  const sessionId = resume ? args.at(-2) : undefined;
+  const sessionSchemaPath = path.join(
+    directory,
+    `session-${sessionId || "latest"}.json`,
+  );
+  let schema;
+  if (schemaPath && schemaPath !== args[0]) {
+    schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
+    fs.writeFileSync(path.join(directory, "session-latest.json"), JSON.stringify(schema));
+  } else {
+    schema = JSON.parse(fs.readFileSync(sessionSchemaPath, "utf8"));
+  }
   const stage =
     args[args.indexOf("--sandbox") + 1] === "read-only"
       ? "analysis"
+      : prompt.includes("Read-only assessment ONLY") || prompt.includes("DIAGNOSIS ONLY")
+        ? "analysis"
       : prompt.includes("User requested automated testing intervention")
         ? "test"
         : "development";
+  const threadId = `00000000-0000-4000-8000-${stage === "analysis" ? "000000000001" : stage === "test" ? "000000000003" : "000000000002"}`;
+  if (!resume) {
+    fs.writeFileSync(
+      path.join(directory, `session-${threadId}.json`),
+      JSON.stringify(schema),
+    );
+    console.log(JSON.stringify({ type: "thread.started", thread_id: threadId }));
+  }
   fs.appendFileSync(
     path.join(directory, "calls.jsonl"),
     JSON.stringify({

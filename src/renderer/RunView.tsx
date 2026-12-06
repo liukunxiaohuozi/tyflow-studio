@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -19,7 +19,12 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import type { StudioAPI, Task, TaskAction } from "../shared/contracts";
+import type {
+  CheckResult,
+  StudioAPI,
+  Task,
+  TaskAction,
+} from "../shared/contracts";
 import {
   activeStatuses,
   Notice,
@@ -34,6 +39,7 @@ import AttachmentImages from "./AttachmentImages";
 import RecoveryPanel from "./RecoveryPanel";
 import SupplementDialog from "./SupplementDialog";
 import CodeDiffView from "./CodeDiffView";
+import { buildDisplayLogs, type LogViewMode } from "./log-view";
 import { validationPending } from "../shared/browser-test";
 import {
   developmentValidationPending,
@@ -41,8 +47,11 @@ import {
   canRecheckDevelopment,
   canVerifyHistoricalQuality,
 } from "../shared/development-checks";
-const BrowserTestDrawer = lazy(() => import("./BrowserTestDrawer"));
-
+import {
+  developmentElapsedMs,
+  formatDevelopmentDuration,
+} from "../shared/development-timing";
+import { hardPlanBlockers } from "../shared/plan-blockers";
 function toneOf(status: Task["status"]) {
   if (status === "accepted") return "success";
   if (status === "failed") return "danger";
@@ -55,6 +64,16 @@ function toneOf(status: Task["status"]) {
   if (activeStatuses.includes(status)) return "active";
   return "neutral";
 }
+
+export function canContinueDevelopment(task: Task) {
+  return (
+    task.status === "ready" &&
+    task.kind !== "bug" &&
+    Boolean(task.plan) &&
+    hardPlanBlockers(task.plan!.blockers).length === 0
+  );
+}
+
 function gateChecks(task: Task) {
   return [
     ...(task.testExecution
@@ -96,6 +115,71 @@ function gateChecks(task: Task) {
   ];
 }
 
+function CheckDetails({ check }: { check: CheckResult }) {
+  return (
+    <div className="check-detail-body">
+      <pre>{check.detail}</pre>
+      {Boolean(check.evidence?.length) && (
+        <div className="check-evidence-list">
+          <strong>{I18nT("执行证据", "Execution evidence")}</strong>
+          {check.evidence!.map((evidence, index) => (
+            <div
+              className="check-evidence-item"
+              key={`${evidence.kind}-${index}`}
+            >
+              <div>
+                <span className="badge neutral">{evidence.kind}</span>
+                {typeof evidence.exitCode === "number" && (
+                  <span
+                    className={`badge ${evidence.exitCode === 0 ? "success" : "danger"}`}
+                  >
+                    {I18nT("退出码", "Exit code")} {evidence.exitCode}
+                  </span>
+                )}
+              </div>
+              <p>{evidence.summary}</p>
+              {evidence.command && (
+                <pre className="mono">{evidence.command}</pre>
+              )}
+              {evidence.path && <p className="mono">{evidence.path}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function checkBadge(check: CheckResult) {
+  if (check.disposition === "recovered")
+    return {
+      className: "success",
+      label: I18nT("重试后通过", "Passed after retry"),
+    };
+  if (check.disposition === "historical-advisory")
+    return {
+      className: "warning",
+      label: I18nT("历史提示", "Historical advisory"),
+    };
+  if (check.disposition === "deferred-to-test")
+    return {
+      className: "warning",
+      label: I18nT("后续测试", "Deferred to testing"),
+    };
+  if (check.historical)
+    return {
+      className: "warning",
+      label: I18nT("历史问题", "Historical finding"),
+    };
+  return check.state === "passed"
+    ? { className: "success", label: I18nT("通过", "Passed") }
+    : check.state === "failed"
+      ? { className: "danger", label: I18nT("失败", "Failed") }
+      : check.state === "blocked"
+        ? { className: "warning", label: I18nT("阻塞", "Blocked") }
+        : { className: "warning", label: I18nT("未执行", "Not executed") };
+}
+
 export default function RunView({
   api = window.studio,
   simulated = false,
@@ -112,7 +196,7 @@ export default function RunView({
   edit: () => void;
 }) {
   const [dialog, setDialog] = useState<"plan" | "tests">();
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState<LogViewMode>("key");
   const [follow, setFollow] = useState(true);
   const [busy, setBusy] = useState(false);
   const [supplementOpen, setSupplementOpen] = useState(false);
@@ -121,11 +205,11 @@ export default function RunView({
     NonNullable<Task["runs"]>[number] | null
   >(null);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
-  const [browserPreparationOpen, setBrowserPreparationOpen] = useState(false);
   const [overlapConfirmOpen, setOverlapConfirmOpen] = useState(false);
   const [codeDiffOpen, setCodeDiffOpen] = useState(false);
   const [activityNow, setActivityNow] = useState(Date.now());
   const logRef = useRef<HTMLDivElement>(null);
+  const runLayoutRef = useRef<HTMLDivElement>(null);
   const running = activeStatuses.includes(task.status);
   const bugAnalysis =
     task.kind === "bug" && task.intent?.mode === "diagnose" && !task.snapshot;
@@ -136,22 +220,52 @@ export default function RunView({
   const incomplete =
     developmentPending || validationPending(task.failure?.code);
   const historicalQualityCandidate = canVerifyHistoricalQuality(task);
+  const unresolvedPlanBlockers = hardPlanBlockers(task.plan?.blockers ?? []);
   const tone = incomplete ? "warning" : toneOf(task.status);
-  const logs = task.logs.filter(
-    (x) =>
-      filter === "all" ||
-      (filter === "test" && x.stage === "test") ||
-      (filter === "error" && x.level === "error"),
+  const logs = useMemo(
+    () => buildDisplayLogs(task.logs, filter),
+    [filter, task.logs],
   );
   useEffect(() => {
     if (follow && logRef.current)
       logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [task.logs.length, follow]);
   useEffect(() => {
-    if (task.status !== "developing" || !task.activity) return;
+    setActivityNow(Date.now());
+    if (!task.developmentTiming?.activeStartedAt) return;
     const timer = window.setInterval(() => setActivityNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [task.status, task.activity?.lastOutputAt]);
+  }, [task.developmentTiming?.activeStartedAt, task.developmentTiming?.elapsedMs]);
+  useEffect(() => {
+    const layout = runLayoutRef.current;
+    if (!layout) return;
+
+    const updateHeight = () => {
+      const documentTop = layout.getBoundingClientRect().top + window.scrollY;
+      const availableHeight = Math.max(
+        360,
+        Math.floor(window.innerHeight - documentTop - 16),
+      );
+      layout.style.setProperty("--run-layout-height", `${availableHeight}px`);
+    };
+
+    const resizeObserver = new ResizeObserver(updateHeight);
+    const page = layout.parentElement;
+    if (page) {
+      for (const element of Array.from(page.children)) {
+        if (element === layout) break;
+        resizeObserver.observe(element);
+      }
+    }
+    window.addEventListener("resize", updateHeight);
+    const frame = window.requestAnimationFrame(updateHeight);
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updateHeight);
+      resizeObserver.disconnect();
+    };
+  }, [task.id]);
   async function action(
     value: TaskAction,
     options?: Parameters<StudioAPI["taskAction"]>[2],
@@ -266,7 +380,12 @@ export default function RunView({
           stages.findIndex((s) => s.key === task.stage),
         );
   const complete = task.status === "accepted";
-  const good = task.checks.filter((x) => x.state === "passed").length;
+  const actionableChecks = task.checks.filter(
+    (check) =>
+      check.disposition !== "historical-advisory" &&
+      check.disposition !== "deferred-to-test",
+  );
+  const good = actionableChecks.filter((x) => x.state === "passed").length;
   const gates = gateChecks(task);
   const quickView = task.workflowMode === "quick" && !automated;
   const workflowStep = quickView
@@ -468,40 +587,22 @@ export default function RunView({
         </section>
       )}
 
-      {task.snapshot && api?.browserTest && task.stage === "test" && (
-        <div className="browser-preparation-entry">
-          <button
-            className="primary"
-            disabled={running}
-            onClick={() => setBrowserPreparationOpen(true)}
-          >
-            {I18nT("测试准备 / 手动登录", "Test preparation / manual login")}
-          </button>
-          <span>
-            {I18nT(
-              "填写测试地址、打开专用浏览器并登录后，再继续页面验证。",
-              "Set the test URL, open dedicated browsers and log in before continuing page verification.",
-            )}
-          </span>
-        </div>
-      )}
-      {browserPreparationOpen && api && (
-        <Suspense
-          fallback={
-            <Notice>
-              {I18nT("正在打开测试准备…", "Opening test preparation…")}
-            </Notice>
-          }
-        >
-          <BrowserTestDrawer
-            api={api}
-            task={task}
-            onTask={onTask}
-            close={() => setBrowserPreparationOpen(false)}
-          />
-        </Suspense>
-      )}
       <RecoveryPanel task={task} />
+      {task.status === "ready" && unresolvedPlanBlockers.length > 0 && (
+        <Notice tone="error">
+          <strong>
+            {I18nT(
+              "以下问题解决后才能继续开发",
+              "Resolve these items before continuing development",
+            )}
+          </strong>
+          <ul>
+            {unresolvedPlanBlockers.map((item, index) => (
+              <li key={index}>{item}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
       {task.error && !task.failure && (
         <Notice tone="error">{task.error}</Notice>
       )}
@@ -648,7 +749,7 @@ export default function RunView({
         </Notice>
       )}
 
-      <div className="run-layout">
+      <div className="run-layout" ref={runLayoutRef}>
         <section className="run-board">
           <div className={`run-status-card tone-${tone}`}>
             <div className="run-status-main">
@@ -676,17 +777,22 @@ export default function RunView({
                           )
                         : I18nT("验证未完成", "Validation incomplete")
                       : statusLabel(task.status)}
-                  {task.status === "developing" && task.activity && (
-                    <span className="activity-seconds">
-                      {Math.max(
-                        0,
-                        Math.floor(
-                          (activityNow -
-                            Date.parse(task.activity.lastOutputAt)) /
-                            1000,
-                        ),
+                  {(task.developmentTiming ||
+                    (task.runs ?? []).some(
+                      (run) =>
+                        run.stage === "development" || run.stage === "test",
+                    )) && (
+                    <span
+                      className="activity-seconds"
+                      title={I18nT(
+                        "开发与自动检查的累计执行时间；日志输出不会重置",
+                        "Accumulated development and automated-check time; logs do not reset it",
                       )}
-                      s
+                    >
+                      {I18nT("开发耗时", "Development time")} {" "}
+                      {formatDevelopmentDuration(
+                        developmentElapsedMs(task, activityNow),
+                      )}
                     </span>
                   )}
                 </h2>
@@ -791,7 +897,7 @@ export default function RunView({
                     : I18nT("测试结果", "Test results")}
               </h2>
               <span className="muted">
-                {good}/{task.checks.length}{" "}
+                {good}/{actionableChecks.length}{" "}
                 {I18nT("项检查通过", "checks passed")}
               </span>
             </div>
@@ -809,30 +915,31 @@ export default function RunView({
               </p>
             ) : (
               <div className="checks">
-                {task.checks.map((check, i) => (
-                  <details key={`${check.name}-${i}`} className="check-result">
-                    <summary>
-                      <span
-                        className={`result-dot ${check.historical ? "unexecuted" : check.state}`}
-                      />
-                      <strong>{check.name}</strong>
-                      <span
-                        className={`badge ${check.historical ? "warning" : check.state === "passed" ? "success" : check.state === "failed" ? "danger" : "warning"}`}
-                      >
-                        {check.historical
-                          ? I18nT("历史问题", "Historical finding")
-                          : check.state === "passed"
-                            ? I18nT("通过", "Passed")
-                            : check.state === "failed"
-                              ? I18nT("失败", "Failed")
-                              : check.state === "blocked"
-                                ? I18nT("阻塞", "Blocked")
-                                : I18nT("未执行", "Not executed")}
-                      </span>
-                    </summary>
-                    <pre>{check.detail}</pre>
-                  </details>
-                ))}
+                {task.checks.map((check, i) => {
+                  const badge = checkBadge(check);
+                  return (
+                    <details
+                      key={`${check.name}-${i}`}
+                      className="check-result"
+                    >
+                      <summary>
+                        <span
+                          className={`result-dot ${check.disposition === "recovered" ? "passed" : check.disposition ? "unexecuted" : check.historical ? "unexecuted" : check.state}`}
+                        />
+                        <strong>{check.name}</strong>
+                        {check.state !== "passed" && (
+                          <span className="check-cause-hint">
+                            {I18nT("查看原因", "View reason")}
+                          </span>
+                        )}
+                        <span className={`badge ${badge.className}`}>
+                          {badge.label}
+                        </span>
+                      </summary>
+                      <CheckDetails check={check} />
+                    </details>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -891,16 +998,15 @@ export default function RunView({
             <div className="actions">
               <div className="segmented">
                 {[
-                  { key: "all", label: I18nT("全部", "All") },
-                  ...(task.kind === "bug"
-                    ? []
-                    : [{ key: "test", label: I18nT("测试", "Tests") }]),
+                  { key: "key", label: I18nT("关键", "Key") },
+                  { key: "test", label: I18nT("测试", "Tests") },
                   { key: "error", label: I18nT("错误", "Errors") },
+                  { key: "raw", label: I18nT("原始", "Raw") },
                 ].map((item) => (
                   <button
                     key={item.key}
                     aria-pressed={filter === item.key}
-                    onClick={() => setFilter(item.key)}
+                    onClick={() => setFilter(item.key as LogViewMode)}
                   >
                     {item.label}
                   </button>
@@ -949,6 +1055,9 @@ export default function RunView({
                     ) : (
                       entry.message
                     )}
+                    {entry.repeatCount > 1 && (
+                      <span className="log-repeat">× {entry.repeatCount}</span>
+                    )}
                   </span>
                 </div>
               ))
@@ -962,7 +1071,18 @@ export default function RunView({
             )}
           </div>
           <div className="log-footer">
-            {logs.length} {I18nT("条日志", "log entries")}
+            <span>
+              {logs.length} / {task.logs.length}{" "}
+              {I18nT("条日志", "log entries")}
+              {filter !== "raw" && task.logs.length > logs.length && (
+                <span className="log-filter-hint">
+                  {I18nT(
+                    " · 底层与重复输出已收起",
+                    " · low-level and duplicate output collapsed",
+                  )}
+                </span>
+              )}
+            </span>
             <button
               className="text-button"
               onClick={() =>
@@ -1132,6 +1252,31 @@ export default function RunView({
             </>
           ) : (
             <>
+              {canContinueDevelopment(task) && (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => void action("develop")}
+                >
+                  <Play size={15} />
+                  {I18nT("继续开发", "Continue development")}
+                </button>
+              )}
+              {task.status === "ready" &&
+                task.kind !== "bug" &&
+                unresolvedPlanBlockers.length > 0 && (
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => setSupplementOpen(true)}
+                  >
+                    <MessageSquarePlus size={15} />
+                    {I18nT(
+                      "补充阻塞信息并重新评估",
+                      "Add blocker details and reassess",
+                    )}
+                  </button>
+                )}
               {["failed", "stopped"].includes(task.status) && (
                 <>
                   <button onClick={edit}>
@@ -1384,7 +1529,7 @@ export default function RunView({
                         : I18nT("未执行", "Not executed")}
                 </span>
               </div>
-              <pre>{check.detail}</pre>
+              <CheckDetails check={check} />
             </section>
           ))}
         </PreviewDrawer>

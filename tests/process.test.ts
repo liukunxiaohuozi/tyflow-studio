@@ -68,6 +68,13 @@ test("timeout terminates a running process and reports the timeout", async () =>
   ).rejects.toThrow(/超时/);
 });
 
+test("nonzero exit preserves diagnostics emitted only on stdout", async () => {
+  await expect(runCommand(
+    script("console.log('src/view.ts(3,4): error TS2322: type mismatch');process.exitCode=2;"),
+    [], { cwd: root },
+  )).rejects.toThrow(/退出码 2.*TS2322/s);
+});
+
 test("explicit null deadline installs no fallback timer while ordinary commands retain theirs", async () => {
   const timers = jest.spyOn(global, "setTimeout");
   try {

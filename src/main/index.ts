@@ -18,7 +18,11 @@ import { z } from "zod";
 import { Store } from "./store";
 import { Vault } from "./vault";
 import { StudioService } from "./service";
-import { redact, validateTaskInput } from "./validation";
+import {
+  redact,
+  validateTaskActionOptions,
+  validateTaskInput,
+} from "./validation";
 import { normalizeScreenshot, screenshotThumbnail } from "./images";
 import { NotificationProvider } from "./providers/notification";
 import { setupChecks } from "./setup";
@@ -402,21 +406,7 @@ function bind() {
             .parse(action),
           options === undefined
             ? undefined
-            : z
-                .object({
-                  planFeedback: z.string().trim().min(1).max(8000).optional(),
-                  allowDirty: z.boolean().optional(),
-                  developmentChecksOnly: z.boolean().optional(),
-                  supplement: z
-                    .object({
-                      text: z.string().trim().max(8000).optional(),
-                      assetIds: z.array(uuid).max(30).optional(),
-                    })
-                    .strict()
-                    .optional(),
-                })
-                .strict()
-                .parse(options),
+            : validateTaskActionOptions(options),
         ),
   );
   handle("code-diff", (id) => service!.codeDiff(uuid.parse(id)));

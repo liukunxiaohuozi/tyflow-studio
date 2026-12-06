@@ -1,8 +1,13 @@
 import type { Task } from "../../shared/contracts";
+import { pauseDevelopmentTiming } from "../../shared/development-timing";
 import { failureDetail, ProviderFailure } from "./failures";
 
 export function recoverInterruptedTask(task: Task): boolean {
   let changed = false;
+  if (task.developmentTiming?.activeStartedAt) {
+    task.developmentTiming = pauseDevelopmentTiming(task.developmentTiming);
+    changed = true;
+  }
   for (const checkpoint of task.checkpoints ?? [])
     if (checkpoint.status === "running") {
       checkpoint.status = "interrupted";

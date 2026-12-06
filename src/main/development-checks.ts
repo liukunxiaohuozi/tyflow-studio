@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import type { CheckResult } from "../shared/contracts";
+import type {
+  ChangeReviewFile,
+  CheckResult,
+  Plan,
+} from "../shared/contracts";
 import { resolveCommand, runCommand } from "./process";
 import type { EvidenceStore } from "./evidence";
 import type { Task } from "../shared/contracts";
@@ -19,6 +23,96 @@ export interface LintFileProof {
   sourceHash: string;
   before: Diagnostic[];
   after: Diagnostic[];
+}
+
+const normalizeRepositoryPath = (value: string) =>
+  value.replace(/\\/g, "/").replace(/^\.\//, "");
+
+const testFilePattern =
+  /(^|\/)(?:test|tests|__tests__|specs?)(\/|$)|\.(?:test|spec)\.[^/]+$/i;
+
+function commandMentionsFile(command: string, file: string) {
+  const normalizedCommand = normalizeRepositoryPath(command).toLowerCase();
+  const normalizedFile = normalizeRepositoryPath(file).toLowerCase();
+  return normalizedCommand.includes(normalizedFile);
+}
+
+function isLiteralExpectedFile(value: string) {
+  return !/[?*\[\]{}]/.test(value);
+}
+
+function isNearbyPlannedSource(testFile: string, plannedFile: string) {
+  const test = normalizeRepositoryPath(testFile);
+  const planned = normalizeRepositoryPath(plannedFile);
+  if (!isLiteralExpectedFile(planned)) return false;
+  const testDirectory = path.posix.dirname(test);
+  const plannedDirectory = path.posix.dirname(planned);
+  const testStem = path.posix.basename(test).replace(
+    /\.(?:test|spec)\.[^.]+$/i,
+    "",
+  );
+  const plannedStem = path.posix.basename(planned).replace(/\.[^.]+$/, "");
+  if (testDirectory === plannedDirectory && testStem === plannedStem)
+    return true;
+  // Module-level component tests may sit one directory above the planned page
+  // implementation (for example pages/Profiling/profiling.test.tsx testing
+  // pages/Profiling/Create/index.tsx). Do not infer from broad roots such as
+  // src/ or tests/.
+  const moduleDepth = testDirectory.split("/").filter(Boolean).length;
+  return (
+    moduleDepth >= 3 &&
+    (plannedDirectory === testDirectory ||
+      plannedDirectory.startsWith(`${testDirectory}/`))
+  );
+}
+
+/**
+ * Admit a newly-created test as a safe companion only when it is physically
+ * close to an approved implementation file and a successful focused regression
+ * command both executed that exact test file and traced it to the same plan
+ * step. Existing or unrelated tests still require explicit plan approval.
+ */
+export function inferVerifiedTestCompanionStepIds(input: {
+  file: string;
+  changeType: ChangeReviewFile["changeType"];
+  plan: Plan;
+  checks: CheckResult[];
+}) {
+  const file = normalizeRepositoryPath(input.file);
+  if (
+    !testFilePattern.test(file) ||
+    !["added", "untracked"].includes(input.changeType)
+  )
+    return [];
+  const successfulChecks = input.checks.filter(
+    (check) =>
+      check.state === "passed" &&
+      check.purpose === "regression" &&
+      check.evidence?.some(
+        (evidence) =>
+          evidence.kind === "command" &&
+          evidence.exitCode === 0 &&
+          Boolean(evidence.command?.trim()) &&
+          commandMentionsFile(evidence.command!, file),
+      ),
+  );
+  if (!successfulChecks.length) return [];
+  return (input.plan.planSteps ?? [])
+    .filter((step) =>
+      step.expectedFiles.some((planned) =>
+        isNearbyPlannedSource(file, planned),
+      ),
+    )
+    .filter((step) =>
+      successfulChecks.some(
+        (check) =>
+          check.verifies?.includes(step.id) &&
+          check.covers?.some((requirement) =>
+            step.covers.includes(requirement),
+          ),
+      ),
+    )
+    .map((step) => step.id);
 }
 // This is not a general waiver for lint, security or correctness failures.
 const historicalQualityRules = new Set([
@@ -54,13 +148,21 @@ export function evaluateDevelopmentChecks(
   requiredIds: string[] = [],
 ) {
   const failures = checks
-    .filter((c) => c.state === "failed" && !c.historical)
+    .filter(
+      (c) =>
+        c.state === "failed" &&
+        !c.historical &&
+        c.disposition !== "historical-advisory" &&
+        c.disposition !== "deferred-to-test",
+    )
     .map((c) => c.name);
   const pending = checks
     .filter(
       (c) =>
-        c.state === "blocked" ||
-        (c.state === "unexecuted" && c.purpose !== "manual"),
+        c.disposition !== "historical-advisory" &&
+        c.disposition !== "deferred-to-test" &&
+        (c.state === "blocked" ||
+          (c.state === "unexecuted" && c.purpose !== "manual")),
     )
     .map((c) => c.name);
   const verified = checks.filter(
@@ -91,6 +193,113 @@ export function evaluateDevelopmentChecks(
     failures,
     pending,
   };
+}
+
+const retrySucceeded =
+  /(?:重试|再次|重新|retry|rerun).{0,80}(?:通过|成功|passed|succeeded)|(?:通过|成功|passed|succeeded).{0,80}(?:重试|再次|重新|retry|rerun)/i;
+const infrastructureFailure =
+  /\b(?:eperm|eacces)\b|operation not permitted|permission denied|沙箱|sandbox|执行权限/i;
+const priorFinding =
+  /(?:^|[：:。；;\s])(?:此前|之前|历史|既有|遗留|旧有|prior|previous|pre-existing|legacy)/i;
+const laterTestScope =
+  /自动化测试|专业验证|完整运行|真实接口|真实联调|浏览器|启动服务|运行链路|端到端|automated test|professional validation|real (?:api|integration)|browser|end[- ]to[- ]end|runtime/i;
+
+const successfulCommandEvidence = (check: CheckResult) =>
+  check.evidence?.find(
+    (evidence) =>
+      evidence.kind === "command" &&
+      evidence.exitCode === 0 &&
+      Boolean(evidence.command?.trim()),
+  );
+
+/**
+ * Agent output can include every attempt, while the workflow needs the final
+ * outcome of the current stage. Keep recovered and deferred evidence visible
+ * without allowing an obsolete attempt to stop the pipeline.
+ */
+export function reconcileAgentCheckOutcomes(
+  input: CheckResult[],
+  options: { automatedTesting: boolean },
+) {
+  const checks = structuredClone(input);
+  for (const check of checks) delete check.disposition;
+  const successfulRegression = checks.find(
+    (check) =>
+      check.state === "passed" &&
+      check.purpose === "regression" &&
+      successfulCommandEvidence(check),
+  );
+  const recoveredEvidence = successfulRegression
+    ? successfulCommandEvidence(successfulRegression)
+    : undefined;
+
+  for (const check of checks) {
+    const report = [
+      check.name,
+      check.detail,
+      ...(check.evidence?.map((evidence) => evidence.summary) ?? []),
+    ].join("\n");
+    const hasCurrentFailedCommand = check.evidence?.some(
+      (evidence) =>
+        evidence.kind === "command" &&
+        typeof evidence.exitCode === "number" &&
+        evidence.exitCode !== 0 &&
+        Boolean(evidence.command?.trim()),
+    );
+
+    if (
+      check.state === "failed" &&
+      recoveredEvidence &&
+      retrySucceeded.test(report) &&
+      infrastructureFailure.test(report)
+    ) {
+      check.state = "passed";
+      check.disposition = "recovered";
+      check.detail +=
+        "\nStudio 已确认同轮聚焦回归存在退出码 0 的成功命令证据；首次环境失败保留为历史尝试，不再阻断后续阶段。";
+      check.evidence = [
+        ...(check.evidence ?? []),
+        {
+          ...recoveredEvidence,
+          summary: `恢复性重试通过：${recoveredEvidence.summary}`,
+        },
+      ];
+      continue;
+    }
+
+    if (
+      check.state === "failed" &&
+      priorFinding.test(report) &&
+      !hasCurrentFailedCommand
+    ) {
+      check.disposition = "historical-advisory";
+      check.detail +=
+        "\n本项没有本轮失败命令、退出码或诊断明细，仅作为历史提示保留，不作为本轮开发失败；如需确认应另行执行当前检查。";
+      continue;
+    }
+
+    if (
+      options.automatedTesting &&
+      (check.state === "blocked" || check.state === "unexecuted") &&
+      check.purpose !== "manual" &&
+      !hasCurrentFailedCommand &&
+      laterTestScope.test(report)
+    ) {
+      check.disposition = "deferred-to-test";
+      check.detail +=
+        "\n本项属于后续自动化测试、运行或联调阶段，不阻断开发代码进入自动化测试；后续阶段仍须给出最终结果。";
+    }
+  }
+  return checks;
+}
+
+export function developmentCheckCause(check: CheckResult) {
+  const failedEvidence = check.evidence?.find(
+    (evidence) =>
+      typeof evidence.exitCode === "number" && evidence.exitCode !== 0,
+  );
+  const summary = failedEvidence?.summary || check.detail.split(/\r?\n/)[0];
+  return `${check.name}：${summary.trim().slice(0, 240)}`;
 }
 
 export function qualityEnvironmentIdentity(directory: string) {
@@ -168,7 +377,10 @@ export async function reconcileHistoricalLint(options: {
     delete check.historical;
     delete check.qualityProof;
   }
-  const isFocusedQualityCheck = (check: CheckResult, tool: "eslint" | "tslint") =>
+  const isFocusedQualityCheck = (
+    check: CheckResult,
+    tool: "eslint" | "tslint",
+  ) =>
     check.state !== "passed" &&
     check.purpose !== "regression" &&
     check.purpose !== "manual" &&
@@ -184,6 +396,9 @@ export async function reconcileHistoricalLint(options: {
     .filter((group) => group.checks.length);
   const candidates = candidateGroups.flatMap((group) => group.checks);
   if (!candidates.length) return checks;
+  // A supported lint adapter has stronger evidence than the Agent wording.
+  // Never let an advisory classification bypass the independent comparison.
+  for (const check of candidates) delete check.disposition;
   // Report wording/commands are evidence only. Never execute or infer success
   // from them; run a fixed tool adapter over the complete changed-source scope.
   const reported = evidence.saveResult(task, {

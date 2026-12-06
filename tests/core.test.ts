@@ -5,6 +5,7 @@ import { Store, initialSettings } from "../src/main/store";
 import {
   validateSettings,
   validateTaskInput,
+  validateTaskActionOptions,
   canAct,
   redact,
   safeTargetUrl,
@@ -32,6 +33,24 @@ const input = {
   autoTest: true,
 };
 describe("security and state invariants", () => {
+  test("accepts a plan-revising supplement at the IPC validation boundary", () => {
+    expect(
+      validateTaskActionOptions({
+        supplement: {
+          text: "补充场景分析模块的尺寸和间距要求",
+          assetIds: [],
+          revisePlan: true,
+        },
+      }),
+    ).toEqual({
+      supplement: {
+        text: "补充场景分析模块的尺寸和间距要求",
+        assetIds: [],
+        revisePlan: true,
+      },
+    });
+  });
+
   test("legacy inferred traceability cannot pass the strict development gate", () => {
     const plan = normalizePlanTraceability({
       summary: "legacy",
@@ -146,6 +165,39 @@ describe("security and state invariants", () => {
         "accept",
       ),
     ).not.toThrow();
+  });
+  test("only hard plan blockers prevent development", () => {
+    const ready = {
+      ...input,
+      status: "ready" as const,
+      id: "ready-with-plan",
+      createdAt: "now",
+      updatedAt: "now",
+      planRevision: 1,
+      checks: [],
+      logs: [],
+      assets: [],
+      plan: {
+        summary: "计划",
+        steps: ["实现"],
+        risks: [],
+        blockers: [
+          "真实环境验收待后续联调；此项不阻塞当前样式与 JVM 模板开发。",
+        ],
+        testCases: [],
+      },
+    } as unknown as Task;
+
+    expect(() => canAct(ready, "develop")).not.toThrow();
+    expect(() =>
+      canAct(
+        {
+          ...ready,
+          plan: { ...ready.plan!, blockers: ["缺少必要接口，无法实现。"] },
+        },
+        "develop",
+      ),
+    ).toThrow("阻塞项");
   });
   test("all active key phases can pause for context, but stopped tasks cannot pause twice", () => {
     const task: Task = {

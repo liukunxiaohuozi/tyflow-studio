@@ -32,6 +32,7 @@ import RecoveryPanel from "./RecoveryPanel";
 import SupplementDialog from "./SupplementDialog";
 import RequirementAssets from "./RequirementAssets";
 import { deriveExecutionPolicy, inferTaskIntent } from "../shared/task-intent";
+import { clipboardImageFiles, clipboardImageIssue } from "./clipboard-images";
 interface Props {
   api?: StudioAPI;
   simulated?: boolean;
@@ -340,10 +341,7 @@ export default function TaskEditor({
     setEditMode(true);
   }
   async function pasteImages(event: ClipboardEvent<HTMLTextAreaElement>) {
-    const files = Array.from(event.clipboardData.items)
-      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => Boolean(file));
+    const files = clipboardImageFiles(event.clipboardData.items);
     if (!files.length) return; // Leave ordinary text paste to the browser.
     event.preventDefault();
     if (busy || running || pasteLock.current) return;
@@ -368,7 +366,8 @@ export default function TaskEditor({
         true,
       );
     }
-    if (files.length > 10 || files.some((file) => file.size > 20 * 1024 * 1024))
+    const issue = clipboardImageIssue(files, input.assetIds.length);
+    if (issue === "batch-limit")
       return report(
         I18nT(
           "每次最多粘贴 10 张截图，单张不超过 20 MB。",
@@ -376,7 +375,7 @@ export default function TaskEditor({
         ),
         true,
       );
-    if (input.assetIds.length + files.length > 30)
+    if (issue === "task-limit")
       return report(
         I18nT(
           "每个任务最多保留 30 个文件，请先移除不需要的附件。",

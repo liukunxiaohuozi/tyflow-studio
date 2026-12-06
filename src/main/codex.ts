@@ -101,6 +101,7 @@ export async function resolveCodex(
     version: string;
     order: number;
     numeric: number[];
+    resumable: boolean;
   }[] = [];
   let lastError: Error | undefined;
   for (const [order, candidate] of candidates.entries()) {
@@ -133,6 +134,7 @@ export async function resolveCodex(
         version: version.trim(),
         order,
         numeric: match ? match.slice(1, 4).map(Number) : [0, 0, 0],
+        resumable: /\bresume\b/i.test(help),
       });
     } catch (error) {
       if (options.signal?.aborted) throw new Error("任务已停止");
@@ -150,6 +152,7 @@ export async function resolveCodex(
       command: selected.command,
       version: selected.version,
       fallback: selected.order > 0,
+      resumable: selected.resumable,
     };
   throw new Error(
     "没有找到支持隔离评估和安全执行的 Codex CLI：请更新 Codex，或在开发配置中填写新版 Codex CLI 完整路径。\n" +

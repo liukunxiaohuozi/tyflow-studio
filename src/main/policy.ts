@@ -13,6 +13,7 @@ import type {
   TaskInput,
   TestExecution,
 } from "../shared/contracts";
+import { hardPlanBlockers } from "../shared/plan-blockers";
 const text = z.string().max(4000);
 export class PolicyEngine {
   traceability = validateTraceability;
@@ -188,6 +189,27 @@ const inputSchema = z
 export function validateTaskInput(value: unknown): TaskInput {
   return inputSchema.parse(value);
 }
+
+const taskActionOptionsSchema = z
+  .object({
+    planFeedback: z.string().trim().min(1).max(8000).optional(),
+    allowDirty: z.boolean().optional(),
+    developmentChecksOnly: z.boolean().optional(),
+    supplement: z
+      .object({
+        text: z.string().trim().max(8000).optional(),
+        assetIds: z.array(z.string().uuid()).max(30).optional(),
+        revisePlan: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export function validateTaskActionOptions(value: unknown) {
+  return taskActionOptionsSchema.parse(value);
+}
+
 export function safeTargetUrl(value: string): string {
   const u = new URL(value);
   if (
@@ -202,7 +224,7 @@ export function safeTargetUrl(value: string): string {
   return u.href;
 }
 export function canAct(task: Task, action: TaskAction) {
-  if (action === "analyze" && task.snapshot)
+  if (action === "analyze" && task.snapshot && !task.planRevisionPending)
     throw new Error("已执行任务的快照不可重新评估，请新建后续任务");
   const allowed: Record<TaskAction, string[]> = {
     repair: ["failed"],
@@ -238,6 +260,7 @@ export function canAct(task: Task, action: TaskAction) {
         : []),
     ],
     supplement: [
+      "draft",
       "ready",
       "waiting-test",
       "waiting-review",
@@ -264,7 +287,10 @@ export function canAct(task: Task, action: TaskAction) {
     );
   if (action === "fix" && task.snapshot)
     throw new Error("已进入执行阶段的 Bug 请从当前失败阶段重试");
-  if (action === "develop" && (!task.plan || task.plan.blockers.length))
+  if (
+    action === "develop" &&
+    (!task.plan || hardPlanBlockers(task.plan.blockers).length)
+  )
     throw new Error("请先完成评估并解决计划中的阻塞项");
   if (
     action === "accept" &&

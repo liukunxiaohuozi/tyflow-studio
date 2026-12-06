@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   CodexAgentProvider,
+  isUsageLimitFailure,
+  usageLimitMessage,
   type AgentRequest,
 } from "../src/main/providers/agent";
 import { EvidenceStore } from "../src/main/evidence";
@@ -28,6 +30,7 @@ beforeEach(() => {
     command: { executable: process.execPath, args: [] },
     version: "codex-cli fixture",
     fallback: false,
+    resumable: true,
   } as Awaited<ReturnType<typeof resolveCodex>>);
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -212,3 +215,111 @@ test("a nonzero Codex exit still fails after turn.completed and valid output", a
     }),
   ).rejects.toMatchObject({ category: "agent", code: "ABNORMAL_EXIT" });
 });
+
+test("usage exhaustion is actionable and is not misreported as an abnormal exit", async () => {
+  jest
+    .mocked(runCommand)
+    .mockImplementation(async (_command, args) => {
+      if (args[0] === "login") return "Logged in";
+      throw new ProcessExecutionError(
+        "ABNORMAL_EXIT",
+        "You've hit your usage limit. Try again at Nov 10th, 2026 2:12 PM.",
+        1,
+      );
+    });
+  const provider = new CodexAgentProvider(
+    initialSettings,
+    new EvidenceStore(root, (v) => v),
+    (v) => v,
+  );
+  await expect(
+    provider.invoke({
+      taskId: "aabbccdd-1234-4321-aaaa-123456789012",
+      directory: root,
+      projectName: "Fixture",
+      stage: "development",
+      prompt: "fixture",
+      schema: {},
+      signal: new AbortController().signal,
+      log: () => {},
+      activity: () => {},
+    }),
+  ).rejects.toMatchObject({
+    category: "agent",
+    code: "USAGE_LIMIT",
+    retryable: false,
+    message: expect.stringContaining("Nov 10th, 2026 2:12 PM"),
+  });
+  expect(isUsageLimitFailure("purchase more credits")).toBe(true);
+  expect(usageLimitMessage("usage limit")).toContain("代码、日志和检查点");
+});
+
+test("a saved stage session resumes without creating another ephemeral turn", async () => {
+  let executionArgs: string[] = [];
+  let prompt = "";
+  jest
+    .mocked(runCommand)
+    .mockImplementation(async (_command, args, options) => {
+      if (args[0] === "login") return "Logged in";
+      executionArgs = args;
+      prompt = options.input ?? "";
+      fs.writeFileSync(args[args.indexOf("--output-last-message") + 1], "{}");
+      return "";
+    });
+  const provider = new CodexAgentProvider(
+    initialSettings,
+    new EvidenceStore(root, (v) => v),
+    (v) => v,
+  );
+  await provider.invoke({
+    taskId: "aabbccdd-1234-4321-aaaa-123456789012",
+    directory: root,
+    projectName: "Fixture",
+    stage: "development",
+    prompt: "continue fixture",
+    schema: { required: ["currentResult"] },
+    sessionId: "00000000-0000-4000-8000-000000000002",
+    signal: new AbortController().signal,
+    log: () => {},
+    activity: () => {},
+  });
+  expect(executionArgs.slice(0, 2)).toEqual(["exec", "resume"]);
+  expect(executionArgs).not.toContain("--ephemeral");
+  expect(executionArgs).not.toContain("--output-schema");
+  expect(prompt).toContain('"required":["currentResult"]');
+  expect(prompt).not.toContain("contract used earlier");
+});
+
+test.each(["none", "success", "edit", "different-error"])(
+  "repeated command failures stop only without intervening progress (%s)",
+  async (progress) => {
+    let stopped = false;
+    jest.mocked(runCommand).mockImplementation(async (_command, args, options) => {
+      if (args[0] === "login") return "Logged in";
+      const emit = (item: unknown) => options.onLine?.(JSON.stringify({ type: "item.completed", item }), false);
+      const failed = { type: "command_execution", command: "npm test", exit_code: 1, status: "failed", aggregated_output: "missing dependency" };
+      emit(failed);
+      emit(failed);
+      if (progress === "success") emit({ ...failed, exit_code: 0, status: "completed" });
+      if (progress === "edit") emit({ type: "file_change", status: "completed" });
+      if (progress === "different-error") emit({ ...failed, aggregated_output: "assertion mismatch" });
+      emit({ type: "agent_message", text: "continuing" });
+      emit(failed);
+      stopped = options.signal!.aborted;
+      if (stopped) throw new ProcessExecutionError("CANCELLED", "stopped");
+      fs.writeFileSync(args[args.indexOf("--output-last-message") + 1], "{}");
+      return "";
+    });
+    const provider = new CodexAgentProvider(initialSettings, new EvidenceStore(root, (v) => v), (v) => v);
+    const parent = new AbortController();
+    const result = provider.invoke({
+      taskId: "aabbccdd-1234-4321-aaaa-123456789012", directory: root,
+      projectName: "Fixture", stage: "development", prompt: "fixture", schema: {},
+      signal: parent.signal, log: () => {}, activity: () => {},
+    });
+    if (progress === "none") await expect(result).rejects.toMatchObject({ code: "AGENT_NO_PROGRESS", category: "agent" });
+    else await expect(result).resolves.toEqual({});
+    expect(stopped).toBe(progress === "none");
+    expect(parent.signal.aborted).toBe(false);
+  },
+);

@@ -94,6 +94,11 @@ test("client restart interrupts running checkpoints without replaying code or Gi
   const t = task();
   t.status = "developing";
   t.stage = "development";
+  t.developmentTiming = {
+    startedAt: new Date(Date.now() - 65_000).toISOString(),
+    activeStartedAt: new Date(Date.now() - 65_000).toISOString(),
+    elapsedMs: 0,
+  };
   t.checkpoints = [
     {
       ...step,
@@ -108,6 +113,8 @@ test("client restart interrupts running checkpoints without replaying code or Gi
   expect(restored.status).toBe("stopped");
   expect(restored.failure?.code).toBe("CLIENT_RESTARTED");
   expect(restored.checkpoints![0].status).toBe("interrupted");
+  expect(restored.developmentTiming?.activeStartedAt).toBeUndefined();
+  expect(restored.developmentTiming?.elapsedMs).toBeGreaterThanOrEqual(65_000);
 });
 test("aborted step never records a successful checkpoint", async () => {
   const t = task(),
