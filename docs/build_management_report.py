@@ -8,7 +8,7 @@ from docx.oxml.ns import qn
 from docx.enum.style import WD_STYLE_TYPE
 from pathlib import Path
 
-OUT = Path(r"C:\Users\tingyun\Desktop\Tyflow Studio研发质量闭环建设汇报 正式版.docx")
+OUT = Path(r"C:\Users\tingyun\Desktop\TingYun Studio研发质量闭环建设.docx")
 
 def font(run, size=10.5, bold=False, color="000000", name="Microsoft YaHei"):
     run.font.name = name
@@ -56,8 +56,15 @@ def add_table(doc, headers, rows, widths=None):
         p = c.paragraphs[0]; p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         font(p.add_run(h), 9.5, True, "FFFFFF")
         if widths: c.width = Cm(widths[i])
+    header_pr = table.rows[0]._tr.get_or_add_trPr()
+    header_repeat = OxmlElement("w:tblHeader")
+    header_repeat.set(qn("w:val"), "true")
+    header_pr.append(header_repeat)
     for rix, row in enumerate(rows):
         cells = table.add_row().cells
+        row_pr = table.rows[-1]._tr.get_or_add_trPr()
+        no_split = OxmlElement("w:cantSplit")
+        row_pr.append(no_split)
         for i, value in enumerate(row):
             c = cells[i]; margins(c); c.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
             if rix % 2: shade(c, "F3F7FA")
@@ -95,7 +102,7 @@ if style_border is not None:
     title_style_ppr.remove(style_border)
 
 title = doc.add_paragraph(style="Title"); title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-font(title.add_run("Tyflow Studio 研发质量闭环建设汇报"), 24, True)
+font(title.add_run("TingYun Studio 研发质量闭环建设"), 24, True)
 title_ppr = title._p.get_or_add_pPr()
 title_border = title_ppr.find(qn("w:pBdr"))
 if title_border is not None:
@@ -103,12 +110,12 @@ if title_border is not None:
 sub = doc.add_paragraph(); sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
 font(sub.add_run("从需求理解到开发测试交付的可追踪智能研发流水线"), 12, False, "555555")
 meta = doc.add_paragraph(); meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
-font(meta.add_run("阶段成果汇报  2026年9月"), 10, False, "666666")
+font(meta.add_run("V0.2.17 阶段成果汇报  2026年10月"), 10, False, "666666")
 
 doc.add_heading("一 汇报结论", level=1)
 p = doc.add_paragraph()
 font(p.add_run("当前结论  "), 11, True, "1F4E78")
-font(p.add_run("Tyflow Studio 已完成核心体系搭建，具备真实需求试运行条件。"), 11, True)
+font(p.add_run("TingYun Studio V1 核心闭环已完成，具备团队试运行条件。"), 11, True)
 doc.add_paragraph("该体系将需求录入、计划确认、受控开发、专业测试、人工验收和代码提交串成一条可追踪流程，并通过三道硬闸降低 AI 开发中最常见的理解偏差、范围漂移和测试失真风险。当前版本已通过完整自动化回归，可选择代表性项目进入试点，以真实交付数据验证效率和质量收益。")
 
 add_table(doc, ["判断维度", "当前状态", "管理结论"], [
@@ -116,9 +123,10 @@ add_table(doc, ["判断维度", "当前状态", "管理结论"], [
     ["开发防偏", "需求 计划 文件范围 测试用例显式追踪", "核心约束已建立"],
     ["测试可信度", "P0 P1 强制结构化证据并绑定代码快照", "可审计 可复核"],
     ["独立使用能力", "Tyflow 无 Studio 时保留完整原生验证", "能力不降级"],
-    ["工程稳定性", "10 个测试套件通过 102 项通过 1 项跳过", "当前回归全绿"],
+    ["工程稳定性", "14 个测试套件通过 126 项通过 1 项跳过", "当前回归全绿"],
 ], [3.2, 7.0, 4.8])
 
+doc.add_page_break()
 doc.add_heading("二 背景与需要解决的问题", level=1)
 doc.add_paragraph("AI 可以明显提升前端研发速度，但仅提高代码生成速度并不能直接转化为稳定交付。实际风险集中在三个环节。")
 add_table(doc, ["风险", "典型表现", "业务影响"], [
@@ -139,7 +147,20 @@ add_table(doc, ["层级", "主要职责", "设计原则"], [
     ["Studio", "编排 快照 门禁 复用 审计 启动与提交", "用机器规则阻止流程绕过"],
 ], [3.2, 7.0, 4.8])
 
-doc.add_heading("四 三道硬闸", level=1)
+doc.add_heading("四 V1 当前产品能力", level=1)
+doc.add_paragraph("当前客户端已把研发闭环落实为可操作产品，不再只是一组流程约定。开发者可从任务录入开始，在同一工作台完成项目选择、分支准备、AI 执行、测试验收和代码提交。")
+add_table(doc, ["能力模块", "当前实现", "解决的问题"], [
+    ["三类任务入口", "支持 OpenDesign 设计稿、文字需求和 Bug 修复；可携带截图、日志等证据，Bug 走快速定位与最小修复路径", "按任务性质选择合适流程"],
+    ["项目与 Git", "配置本地项目和远程仓库；同步远程分支；选择新建或已有分支；校验 remote 一致性", "确保在正确仓库和分支工作"],
+    ["工作区保护", "检测未提交改动并友好提醒；只有用户明确勾选继续才允许进入下一步", "避免覆盖或混入既有工作"],
+    ["受控 AI 执行", "先只读评估并冻结计划，再调用 Codex 开发；Bug 可暂停补充文字、截图和日志后继续当前阶段", "减少反复重建任务和上下文丢失"],
+    ["专业测试", "Studio 生成标准 TestRequest，frontend-test 或 test-engineer 执行真实类型、格式、构建和页面验证并返回 TestResult", "避免开发代理自测自证"],
+    ["运行与验收", "开发完成后可由 Studio 启动项目，也可使用已运行项目自行验证；人工确认后才允许提交推送", "把自动检查与业务验收分开"],
+    ["协作连接", "禅道账号加载产品、项目和待办，支持本地项目映射与任务关联；完成通知可配置", "衔接团队任务与通知体系"],
+    ["安全与交付", "凭据加密、本地持久化、导入边界保护；提供 Windows 与 macOS arm64/x64 客户端", "降低凭据、目录和团队安装风险"],
+], [3.0, 8.2, 3.8])
+
+doc.add_heading("五 三道硬闸", level=1)
 doc.add_heading("第一道 需求计划测试追踪闸", level=2)
 doc.add_paragraph("每条核心需求必须被明确的计划步骤覆盖，每个计划步骤必须声明预计修改文件，每条 P0 P1 测试用例必须指向需求和计划步骤。旧任务可以读取，但不能依靠自动补关系通过新门禁。")
 doc.add_heading("第二道 测试证据闸", level=2)
@@ -147,7 +168,7 @@ doc.add_paragraph("P0 P1 用例只有文字描述不能判定通过。命令证�
 doc.add_heading("第三道 代码差异闸", level=2)
 doc.add_paragraph("计划步骤通过 expectedFiles 声明预计文件范围，Studio 将实际 Git 改动逐文件匹配到计划 需求和测试。计划外文件 缺少测试覆盖或高风险改动会阻止启动 验收或提交。测试执行前后还会比较内容快照，禁止测试代理在验证阶段修改业务代码后直接放行。")
 
-doc.add_heading("五 已形成的关键能力", level=1)
+doc.add_heading("六 已形成的关键能力", level=1)
 for item in [
     "需求 计划 文件 测试 证据五级追踪，可定位每个结论的来源。",
     "冻结分支 提交 计划和代码快照，避免评估对象和执行对象不一致。",
@@ -156,10 +177,12 @@ for item in [
     "TestRequest V1 和 TestResult V1 提供机器可校验的测试协议。",
     "测试阶段只允许修改测试资产，业务和配置变化必须回到开发审查。",
     "Tyflow 支持 standalone 和 orchestrated 两种模式，独立使用仍执行完整验证。",
-    "测试失败 修复 重测 启动 人工验收 提交推送形成连续状态链。",
+    "测试失败后保留日志和快照，可补充证据并重试当前阶段，无需重新录入整个任务。",
+    "测试失败 修复 重测 启动或自行验证 人工验收 提交推送形成连续状态链。",
+    "运行记录、执行日志、测试结果和状态快照保存在本机，支持回看和审计。",
 ]: bullet(doc, item)
 
-doc.add_heading("六 预期价值", level=1)
+doc.add_heading("七 预期价值", level=1)
 add_table(doc, ["价值方向", "作用机制", "建议试点指标"], [
     ["减少返工", "开发前暴露理解偏差和验收缺口", "计划纠正次数 需求返工次数"],
     ["降低变更风险", "实际改动必须落在计划文件范围内", "计划外改动拦截次数"],
@@ -169,18 +192,18 @@ add_table(doc, ["价值方向", "作用机制", "建议试点指标"], [
     ["沉淀团队能力", "规则 错题和验证资产持续复用", "组件复用率 同类问题复发率"],
 ], [3.0, 7.0, 5.0])
 
-doc.add_heading("七 当前成熟度与边界", level=1)
+doc.add_heading("八 当前成熟度与边界", level=1)
 doc.add_paragraph("当前版本适合作为 V1 进入真实项目试运行。主流程和硬闸已经完成，但暂不建议直接作为无人值守发布系统。人工仍需确认业务语义 视觉体验 高风险权限和最终验收。")
 add_table(doc, ["类别", "当前判断", "说明"], [
     ["已具备", "单机真实需求闭环", "可完成计划 开发 测试 启动 验收和提交"],
     ["已具备", "严格门禁和证据链", "核心结论可追踪 可抽查"],
+    ["已具备", "团队安装与项目接入", "Windows 与 macOS 包 项目配置 禅道读取和完成通知"],
     ["保留人工", "业务语义和视觉体验", "AI 难以完全自证"],
     ["后续增强", "部分测试结果复用", "当前支持完全匹配复用"],
-    ["后续增强", "Worktree 隔离和并行任务", "提升多任务并行安全性"],
-    ["后续增强", "团队审批和审计视图", "适用于多人协同和规模化使用"],
+    ["后续增强", "Worktree 隔离 并行任务 团队审批和审计视图", "提升多任务并行安全性，支撑多人规模化使用"],
 ], [3.0, 4.2, 7.8])
 
-doc.add_heading("八 建议试运行方案", level=1)
+doc.add_heading("九 建议试运行方案", level=1)
 doc.add_paragraph("建议先以三类任务进行四周试运行，不急于继续扩大功能范围。通过真实失败和真实交付数据决定 V1.1 优先级。")
 add_table(doc, ["试点任务", "验证重点", "通过标准"], [
     ["小型 Bug", "快速修复路径和基础回归", "流程成本可控 且原问题有证据闭环"],
@@ -189,8 +212,8 @@ add_table(doc, ["试点任务", "验证重点", "通过标准"], [
 ], [3.2, 6.3, 5.5])
 doc.add_paragraph("试运行建议记录：需求总耗时 人工确认次数 计划外改动拦截数 测试重复减少量 结果复用次数 Token 消耗 误报 漏报，以及最终人工发现但系统未发现的问题。")
 
-doc.add_heading("九 建议决策与所需支持", level=1)
-doc.add_paragraph("建议批准 Tyflow Studio 进入受控试运行，并指定 1 至 2 个前端项目和三类代表性需求。试运行阶段不改变现有发布审批制度，Studio 作为研发和提测前的质量增强层运行。")
+doc.add_heading("十 建议决策与所需支持", level=1)
+doc.add_paragraph("建议批准 TingYun Studio 进入受控试运行，并指定 1 至 2 个前端项目和三类代表性需求。试运行阶段不改变现有发布审批制度，Studio 作为研发和提测前的质量增强层运行。")
 for item in [
     "确定试点项目和需求负责人。",
     "允许在真实需求中记录效率 质量和 Token 数据。",
@@ -200,18 +223,19 @@ for item in [
 
 doc.add_page_break()
 doc.add_heading("附录 当前验证结果", level=1)
-doc.add_paragraph("本轮完成 TypeScript ESLint JSON Schema 和完整自动化测试验证。")
+doc.add_paragraph("V0.2.17 已完成类型、规范、国际化扫描、生产构建、自动化回归和打包后冒烟验证。")
 add_table(doc, ["检查项", "结果"], [
-    ["TypeScript", "通过"], ["ESLint", "通过"], ["JSON Schema", "解析通过"],
-    ["测试套件", "10 个通过"], ["测试用例", "102 个通过 1 个跳过 0 个失败"],
+    ["TypeScript / ESLint", "通过"], ["中文与国际化扫描", "通过"], ["生产构建", "通过"],
+    ["测试套件", "14 个通过"], ["测试用例", "126 个通过 1 个跳过 0 个失败"],
+    ["打包后冒烟", "通过"], ["桌面交付", "Windows 与 macOS arm64/x64"],
 ], [6.0, 9.0])
 
 for section in doc.sections:
     footer = section.footer
     p = footer.paragraphs[0]; p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    font(p.add_run("Tyflow Studio 研发质量闭环建设汇报"), 8.5, False, "777777")
+    font(p.add_run("TingYun Studio 研发质量闭环建设"), 8.5, False, "777777")
 
-doc.core_properties.title = "Tyflow Studio 研发质量闭环建设汇报"
+doc.core_properties.title = "TingYun Studio 研发质量闭环建设"
 doc.core_properties.subject = "阶段成果与试运行建议"
 doc.core_properties.author = ""
 doc.save(OUT)

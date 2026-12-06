@@ -1,0 +1,30 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const esbuild = require('esbuild');
+const { probe } = require('./probe.cjs');
+const taskId = 'ac01ddc6-d45a-489c-a3e1-5328305a1744';
+const data = path.join(process.env.APPDATA, 'TingYun Studio');
+async function main() {
+  const state = JSON.parse(fs.readFileSync(path.join(data, 'state.json'), 'utf8'));
+  const task = state.tasks.find(t => t.id === taskId);
+  if (state.tasks.some(t => ['queued','analyzing','developing','testing','starting'].includes(t.status))) throw new Error('Active Studio tasks exist');
+  if (task.status !== 'failed' || task.stage !== 'development' || task.failure?.code !== 'IDLE_TIMEOUT') throw new Error('Task state changed');
+  if (task.checks.length || task.runs.some(r => r.status === 'passed')) throw new Error('Unexpected completed execution');
+  const project = state.settings.projects.find(p => p.id === task.projectId);
+  const runtime = path.join(__dirname, 'workspace-runtime.cjs');
+  esbuild.buildSync({ stdin: { contents: 'export { prepareWorkspace } from "./workspaces"; export { inspectRepository } from "./git";', resolveDir: path.resolve(__dirname, '../../src/main'), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: runtime });
+  const { prepareWorkspace, inspectRepository } = require(runtime);
+  const original = await inspectRepository(project.directory);
+  if (original.commit !== task.snapshot.baseCommit || original.branch !== task.branch.base || original.dirty) throw new Error('Original checkout differs from the clean frozen baseline; stopping migration');
+  const proposed = structuredClone(task);
+  proposed.branch = { ...task.branch, mode: 'new', name: 'codex/explore-recovery-' + taskId.slice(0,8) };
+  const workspace = await prepareWorkspace(project, proposed, data, new AbortController().signal);
+  const verified = await inspectRepository(workspace.directory);
+  if (verified.commit !== original.commit || verified.branch !== workspace.branch || verified.dirty) throw new Error('Prepared workspace identity mismatch');
+  fs.writeFileSync(path.join(__dirname, 'prepared-workspace.json'), JSON.stringify({ taskId, workspace, original: { branch: original.branch, commit: original.commit, dirty: original.dirty }, verified: { branch: verified.branch, commit: verified.commit, dirty: verified.dirty } }, null, 2));
+  console.log(JSON.stringify({ workspace, stage: 'worktree-created' }));
+  const result = await probe('sandbox-isolated-workspace', ['sandbox', '-c', 'windows.sandbox="elevated"', '-c', 'permissions.studio_probe.filesystem={":root"="read", ":workspace_roots"="write"}', '-c', 'permissions.studio_probe.network.enabled=false', '-P', 'studio_probe', '-C', workspace.directory, 'C:\\Windows\\System32\\cmd.exe', '/d', '/c', 'cd'], workspace.directory, 45000);
+  if (result.code !== 0 || !result.stdout.toLowerCase().includes(taskId)) throw new Error('Isolated workspace execution did not pass');
+  console.log('ISOLATED_WORKSPACE_COMMAND_OK');
+}
+main().catch(e => { console.error(e.message); process.exitCode = 1; });

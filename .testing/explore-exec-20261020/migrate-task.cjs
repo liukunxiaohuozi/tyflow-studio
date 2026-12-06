@@ -1,0 +1,50 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const esbuild = require('esbuild');
+const data = path.join(process.env.APPDATA, 'TingYun Studio');
+const prepared = JSON.parse(fs.readFileSync(path.join(__dirname, 'prepared-workspace.json'), 'utf8'));
+const proof = JSON.parse(fs.readFileSync(path.join(__dirname, 'sandbox-isolated-workspace.json'), 'utf8'));
+const hash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+async function main() {
+  if (proof.code !== 0 || proof.timedOut || proof.cwd !== prepared.workspace.directory) throw new Error('Workspace command proof invalid');
+  const raw = JSON.parse(fs.readFileSync(path.join(data, 'state.json'), 'utf8'));
+  if (raw.tasks.some(t => ['queued','analyzing','developing','testing','starting'].includes(t.status))) throw new Error('Active tasks exist');
+  const previous = raw.tasks.find(t => t.id === prepared.taskId);
+  if (previous.status !== 'failed' || previous.stage !== 'development' || previous.failure?.code !== 'IDLE_TIMEOUT' || previous.workspace) throw new Error('Task changed since authorization');
+  const runtime = path.join(__dirname, 'migration-runtime.cjs');
+  esbuild.buildSync({ stdin: { contents: 'export { Store } from "./store"; export { EvidenceStore } from "./evidence"; export { WorkflowEngine, fingerprint } from "./workflow/engine"; export { inspectRepository } from "./git";', resolveDir: path.resolve(__dirname, '../../src/main'), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: runtime });
+  const { Store, EvidenceStore, WorkflowEngine, fingerprint, inspectRepository } = require(runtime);
+  const original = await inspectRepository(prepared.workspace.sourceDirectory);
+  const isolated = await inspectRepository(prepared.workspace.directory);
+  if (original.dirty || isolated.dirty || original.commit !== previous.snapshot.baseCommit || isolated.commit !== original.commit || isolated.branch !== prepared.workspace.branch) throw new Error('Checkout identity/cleanliness changed');
+  const baseline = {};
+  for (const name of ['.env', '.npmrc']) {
+    const a = path.join(prepared.workspace.sourceDirectory, name), b = path.join(prepared.workspace.directory, name);
+    if (fs.existsSync(a) && (!fs.existsSync(b) || hash(a) !== hash(b))) throw new Error('Local runtime configuration was not preserved: ' + name);
+    if (fs.existsSync(b)) baseline[name] = 'environment:' + hash(b);
+  }
+  if (JSON.stringify(Object.keys(previous.quickBaseline).sort()) !== JSON.stringify(Object.keys(baseline).sort()) || Object.keys(baseline).some(k => previous.quickBaseline[k] !== baseline[k])) throw new Error('Frozen baseline contains untransferred changes');
+  const backup = path.join(data, 'updates/manual-backups', 'explore-workspace-recovery-' + new Date().toISOString().replace(/[:.]/g,'-'));
+  fs.mkdirSync(backup, { recursive: true });
+  for (const name of ['state.json','credentials.json']) if (fs.existsSync(path.join(data,name))) fs.copyFileSync(path.join(data,name),path.join(backup,name));
+  fs.writeFileSync(path.join(backup,'task-before.json'), JSON.stringify(previous,null,2));
+  const credentialHash = fs.existsSync(path.join(data,'credentials.json')) ? hash(path.join(data,'credentials.json')) : null;
+  const store = new Store(data);
+  const task = store.getTask(prepared.taskId);
+  const evidence = new EvidenceStore(data, value => value);
+  const engine = new WorkflowEngine({ save: t => store.putTask(t), log: (t,stage,message) => t.logs.push(evidence.appendLog(t,stage,message,'info')), sanitize: s => s }, evidence, () => 1);
+  task.workspaceMode = 'isolated';
+  task.workspace = prepared.workspace;
+  task.snapshot = { ...task.snapshot, project: { ...task.snapshot.project, directory: prepared.workspace.directory }, branch: { ...task.snapshot.branch, mode: 'new', name: prepared.workspace.branch }, at: new Date().toISOString() };
+  task.quickBaseline = baseline;
+  engine.invalidate(task, ['development:workspace','development:agent','development:policy','test'], '用户已明确同意将当前失败任务迁移至独立工作区；原目录保持不变，冻结提交、需求、附件及历史保留；旧工作区相关检查点失效。');
+  await engine.step(task, { id: 'development:workspace-recovery', label: '用户确认恢复至独立工作区', stage: 'development', category: 'environment', fingerprint: fingerprint(prepared.workspace, isolated.commit) }, new AbortController().signal, async () => ({ ...prepared, commandProof: { code: proof.code, durationMs: proof.durationMs }, reason: 'Original writable sandbox preparation stalled offline; isolated workspace passed.' }));
+  task.logs.push(evidence.appendLog(task,'development','独立工作区命令预检通过；原任务已准备好从开发阶段继续，不重复需求评估，不自动提交或推送。','success'));
+  store.putTask(task);
+  if (store.tasks().length !== raw.tasks.length || (credentialHash && hash(path.join(data,'credentials.json')) !== credentialHash)) throw new Error('Preservation verification failed');
+  const report = { migrated: true, taskId: task.id, backup, workspace: task.workspace, originalBranch: original.branch, baseCommit: original.commit, taskCount: raw.tasks.length, credentialsUnchanged: true, resumed: false };
+  fs.writeFileSync(path.join(__dirname,'migration.json'),JSON.stringify(report,null,2));
+  console.log(JSON.stringify(report));
+}
+main().catch(e => { console.error(e.message); process.exitCode = 1; });

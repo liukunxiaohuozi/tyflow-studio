@@ -1,0 +1,35 @@
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const root=path.resolve(__dirname,'../..'),output=path.join(root,'test-results/agent-lifecycle');
+fs.mkdirSync(output,{recursive:true});
+const read=file=>JSON.parse(fs.readFileSync(path.join(root,file),'utf8'));
+const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
+if(process.argv.includes('--plan')){
+ const snapshot=read('.testing/agent-lifecycle/source-final-snapshot.json');
+ const plan={runId:'agent-lifecycle-0.3.19-20261020',profile:'change',riskLevel:'R2',oracle:'Explicit user request: follow Codex retries until it completes or fails; no Studio Agent idle/overall cutoff. Manual cancellation and code/evidence gates remain.',sourceSnapshot:hash(JSON.stringify(snapshot.files)),required:['No idle or total timer for Agent; other commands retain their deadline','Legacy settings load/save/reopen retire both limits','Recoverable error followed by completion passes; turn.failed and nonzero exit still fail','No synthetic activity, duplicate execution or automatic retry','Manual pause and sibling cancellation isolation','Packaged Electron settings/migration/task completion/pause with real fixture child','Static/build/i18n/package source/integrity checks'],excluded:['61 unrelated service scenarios not repeated in this delta','No live Codex service/outage or macOS certification','No network/sandbox repair; no production task replay, application, acceptance, push or remote release']};
+ if(fs.existsSync(path.join(output,'execution-plan.json')))throw Error('Plan already frozen');
+ fs.writeFileSync(path.join(output,'execution-plan.json'),JSON.stringify(plan,null,2));
+ fs.writeFileSync(path.join(output,'execution-plan.sha256'),hash(JSON.stringify(plan))+'\n');
+ const standards=['C:/Users/tingyun/Desktop/project/web-skills/tyflow/baseline/观云 知识库/knowledge-base-entry.md','C:/Users/tingyun/Desktop/project/web-skills/tyflow/baseline/观云 知识库/engineering/quality-and-delivery.md'].map(file=>({path:file,sha256:hash(fs.readFileSync(file))}));
+ fs.writeFileSync(path.join(output,'standards-snapshot.json'),JSON.stringify(standards,null,2));
+ console.log('Frozen lifecycle plan and standards');process.exit(0);
+}
+const plan=read('test-results/agent-lifecycle/execution-plan.json');
+if(hash(JSON.stringify(plan))!==fs.readFileSync(path.join(output,'execution-plan.sha256'),'utf8').trim())throw Error('Plan changed');
+const units=read('test-results/agent-lifecycle-nonservice.json'),service=read('test-results/agent-lifecycle-service.json');
+const agentFinal=read('test-results/agent-lifecycle-agent-final.json');
+const firstSnapshot=read('.testing/agent-lifecycle/source-final-snapshot.json'),finalSnapshot=read('.testing/agent-lifecycle/source-verified-snapshot.json');
+const sourceChanges=Object.keys(firstSnapshot.files).filter(f=>firstSnapshot.files[f]!==finalSnapshot.files[f]);
+if(JSON.stringify(sourceChanges)!==JSON.stringify(['tests/agent-idle.test.ts']))throw Error('Unexpected source changes after initial matrix');
+const unaffectedSuites=units.testResults.filter(s=>!s.name.replace(/\\/g,'/').endsWith('/tests/agent-idle.test.ts'));
+if(unaffectedSuites.length!==32||unaffectedSuites.some(s=>!['passed','focused'].includes(s.status)||s.assertionResults.some(c=>!['passed','pending'].includes(c.status))))throw Error('Unaffected non-service matrix not passing');
+const unaffectedCases=unaffectedSuites.flatMap(s=>s.assertionResults);
+const finalNonService={suites:33,passed:unaffectedCases.filter(c=>c.status==='passed').length+agentFinal.numPassedTests,platformSkipped:unaffectedCases.filter(c=>c.status==='pending').length,evidence:['test-results/agent-lifecycle-nonservice.json (32 unaffected suites)','test-results/agent-lifecycle-agent-final.json (corrected suite)']};
+const ui=read('test-results/agent-lifecycle-packaged-ui/result.json'),pkg=read('test-results/local-0.3.19-package-source.json');
+const review={riskLevel:'R2',findings:[],scope:['null timeout opt-out preserves other command deadlines and abort cleanup','Provider ignores raw legacy settings as well as Store migration','Only later turn.completed clears a transient error; never clears turn.failed or nonzero exit','Output and code/evidence gates remain unchanged','Settings and i18n match actual invocation'],humanReview:{status:'NOT_REQUIRED'},remaining:'Prior R3 worktree application feature is unchanged and not newly approved for broad release.'};
+fs.writeFileSync(path.join(output,'code-review.json'),JSON.stringify(review,null,2));
+const passed=agentFinal.success&&service.success&&ui.passed&&pkg.passed;
+const result={passed,version:'0.3.19',profile:'change',sourceSnapshot:hash(JSON.stringify(finalSnapshot.files)),initialPlanSnapshot:plan.sourceSnapshot,sourceChangesAfterMatrix:sourceChanges,testCorrection:'Additional nonzero-exit test was accidentally nested; moved to top level without changing assertions. Initial failure retained; product sources unchanged.',nonService:finalNonService,selectedService:{passed:service.numPassedTests,outOfScope:service.numPendingTests},uniquePassed:finalNonService.passed+service.numPassedTests,ui,package:pkg,noRealTaskReplay:true,remotePublished:false};
+fs.writeFileSync(path.join(output,'results.json'),JSON.stringify(result,null,2));
+const gate={schemaVersion:1,runId:plan.runId,projectId:'tyflow-studio',profile:'change',riskLevel:'R2',humanReviewRequired:false,humanReview:{status:'NOT_REQUIRED'},findings:[{ruleId:'B-03',status:passed?'PASS':'FAIL',introduced:true,touchedAndWorsened:false,summary:'Running/retrying Codex is not stopped by Studio deadlines; completion and manual pause work.',evidenceRefs:['test-results/agent-lifecycle-nonservice.json','test-results/agent-lifecycle-packaged-ui/result.json']},{ruleId:'B-07',status:service.success?'PASS':'FAIL',introduced:true,touchedAndWorsened:false,summary:'Terminal Codex failure still blocks with recovery feedback; successful reconnect is not a false failure.',evidenceRefs:['test-results/agent-lifecycle-service.json']}],codeReview:{findings:[]}};
+fs.writeFileSync(path.join(output,'gate-input.json'),JSON.stringify(gate,null,2));
+console.log(JSON.stringify({passed,uniquePassed:result.uniquePassed,nonService:result.nonService,selectedService:result.selectedService}));if(!passed)process.exitCode=1;

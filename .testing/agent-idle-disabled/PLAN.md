@@ -1,0 +1,9 @@
+# Remove Agent idle-stop policy
+
+Source: user reports repeated IDLE_TIMEOUT at 180 seconds and explicitly requests removing the limit, because the connection cannot be guaranteed continuously healthy.
+
+Hypotheses, ranked: (1) Agent provider's 180000 ms fallback kills a silent process; (2) persisted execution settings keep the limit after an upgrade; (3) warning/status text continues to promise an idle stop even if the timer is removed. Predictions: a delayed real fixture must survive its former idle window; legacy settings normalize without touching tasks/credentials; after 180 seconds the warning and status must still say waiting, not completion or failure.
+
+Confirmed contract: Agent calls no longer have an idle termination deadline, whether initial settings are missing or an old positive idle value exists. A 60-second no-output notice and live age counter remain; they are not heartbeat evidence from the Agent and must not advance last-output time. Manual pause/stop and real process/transport failures remain effective. Keep the separately configured total execution deadline (default 30 minutes) and label it as including waiting. Do not auto-retry/replay tasks, auto-submit, or suppress errors. Do not claim this repairs the network or the Windows sandbox ACL issue.
+
+Risk R2: timing/settings/UI recovery behavior, no new source-write or external permission. Regression first: scaled real subprocess delayed past its former idle window; legacy/default settings; total timeout and manual cancellation; true network failures; UI removal of idle-limit control and explicit waiting status. Preserve existing unrelated work. Run affected suites plus lint/type/build/scan, package and isolated packaged UI before offering local activation. Do not reuse restart approval from the previous update.

@@ -6,7 +6,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from pathlib import Path
 
-OUT = Path(r"C:\Users\tingyun\Desktop\Tyflow Studio智能研发操作系统建设蓝图.docx")
+OUT = Path(r"C:\Users\tingyun\Desktop\TingYun Studio智能研发操作系统建设蓝图.docx")
 
 def set_font(run, size=10.5, bold=False, color="000000"):
     run.font.name = "Microsoft YaHei"
@@ -17,7 +17,7 @@ def set_font(run, size=10.5, bold=False, color="000000"):
 def shade(cell, fill):
     pr = cell._tc.get_or_add_tcPr(); shd = OxmlElement("w:shd"); shd.set(qn("w:fill"), fill); pr.append(shd)
 
-def cell_margin(cell, v=100, h=120):
+def cell_margin(cell, v=80, h=110):
     pr = cell._tc.get_or_add_tcPr(); mar = OxmlElement("w:tcMar"); pr.append(mar)
     for tag, val in (("top",v),("start",h),("bottom",v),("end",h)):
         n=OxmlElement(f"w:{tag}"); n.set(qn("w:w"),str(val)); n.set(qn("w:type"),"dxa"); mar.append(n)
@@ -33,8 +33,10 @@ def add_table(doc, headers, rows, widths):
     for i,h in enumerate(headers):
         c=t.rows[0].cells[i]; c.width=Cm(widths[i]); shade(c,"17365D"); cell_margin(c); c.vertical_alignment=WD_CELL_VERTICAL_ALIGNMENT.CENTER
         p=c.paragraphs[0]; p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_font(p.add_run(h),9.5,True,"FFFFFF")
+    header_pr=t.rows[0]._tr.get_or_add_trPr(); header_repeat=OxmlElement("w:tblHeader"); header_repeat.set(qn("w:val"),"true"); header_pr.append(header_repeat)
     for r,row in enumerate(rows):
         cells=t.add_row().cells
+        row_pr=t.rows[-1]._tr.get_or_add_trPr(); no_split=OxmlElement("w:cantSplit"); row_pr.append(no_split)
         for i,val in enumerate(row):
             c=cells[i]; c.width=Cm(widths[i]); cell_margin(c); c.vertical_alignment=WD_CELL_VERTICAL_ALIGNMENT.CENTER
             if r%2: shade(c,"F2F6FA")
@@ -58,12 +60,12 @@ for name,size,before,after in (("Title",24,0,18),("Heading 1",16,16,8),("Heading
 sp=styles["Title"]._element.get_or_add_pPr(); b=sp.find(qn("w:pBdr"));
 if b is not None: sp.remove(b)
 
-p=doc.add_paragraph(style="Title"); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_font(p.add_run("Tyflow Studio 智能研发操作系统建设蓝图"),24,True)
+p=doc.add_paragraph(style="Title"); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_font(p.add_run("TingYun Studio 智能研发操作系统建设蓝图"),20,True)
 p=doc.add_paragraph(); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_font(p.add_run("把个人 AI 编程能力升级为组织可治理 可复用 可度量的研发生产力"),12,False,"555555")
-p=doc.add_paragraph(); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_font(p.add_run("建设蓝图  2026 至 2027"),10,False,"666666")
+p=doc.add_paragraph(); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_font(p.add_run("V0.2.17 现实基线与建设蓝图  2026 至 2027"),10,False,"666666")
 
 doc.add_heading("一 蓝图结论",1)
-lead(doc,"总体定位","Tyflow Studio 的目标不是再做一个代码生成工具，而是建设面向智能研发时代的前端交付操作系统。它把需求 规格 代码 测试 证据和发布决策连接为统一的可追踪对象，让 AI 在可控边界内承担更多执行工作，让人聚焦业务决策 风险判断和最终验收。")
+lead(doc,"总体定位","TingYun Studio 的目标不是再做一个代码生成工具，而是建设面向智能研发时代的前端交付操作系统。它把需求 规格 代码 测试 证据和发布决策连接为统一的可追踪对象，让 AI 在可控边界内承担更多执行工作，让人聚焦业务决策 风险判断和最终验收。")
 doc.add_paragraph("未来形态将覆盖从需求进入到上线反馈的完整闭环，并逐步形成团队级质量策略 项目知识图谱 可复用测试资产和研发效能数据。每一次需求交付都不再是一次性对话，而是组织能力的增量沉淀。")
 add_table(doc,["建设目标","目标状态","组织价值"],[
     ["研发提效","重复分析 编码和验证自动化","缩短需求交付周期"],
@@ -97,15 +99,28 @@ add_table(doc,["层级","核心对象","主要能力"],[
 
 doc.add_heading("四 核心能力蓝图",1)
 add_table(doc,["能力域","V1 已具备","目标能力"],[
-    ["需求工程","需求录入 计划确认 显式追踪","多来源需求解析 冲突检测 规格版本治理"],
-    ["开发执行","冻结版本 受控执行 差异审查","Worktree 隔离 多 Agent 编排 依赖影响分析"],
-    ["质量工程","三道硬闸 P0 P1 证据 独立测试","风险自适应测试 部分结果复用 缺陷预测"],
-    ["知识工程","Tyflow 规则 项目错题 组件复用","项目知识图谱 规则生命周期 自动回收过期经验"],
-    ["交付治理","人工验收 提交推送 结果留档","多级审批 发布策略 变更风险评分"],
+    ["需求工程","OpenDesign 文字需求 Bug 三类入口 计划确认 禅道事项关联","多来源需求解析 冲突检测 规格版本治理"],
+    ["开发执行","远程同步 分支选择 工作区保护 冻结快照 Codex 执行 Bug 暂停补充","Worktree 隔离 多 Agent 编排 依赖影响分析"],
+    ["质量工程","三道硬闸 P0 P1 证据 专业测试 Skill 运行与人工双验收","风险自适应测试 部分结果复用 缺陷预测"],
+    ["知识工程","Tyflow 规则 任务历史 日志 快照 测试结果本地留存","项目知识图谱 规则生命周期 自动回收过期经验"],
+    ["交付治理","项目启动或自行验证 人工验收 提交推送 完成通知","多级审批 发布策略 变更风险评分 禅道安全回写"],
+    ["平台与安全","凭据加密 目录边界 Windows 与 macOS 客户端","企业签名 自动更新 统一身份与权限"],
     ["效能度量","任务日志 测试结果 快照信息","交付周期 返工 Token 质量收益和趋势分析"],
 ],[3.0,5.8,6.2])
 
-doc.add_heading("五 质量与治理底座",1)
+doc.add_heading("五 V1 当前工作方式",1)
+p=doc.add_paragraph(); p.alignment=WD_ALIGN_PARAGRAPH.CENTER
+set_font(p.add_run("选择项目与任务类型  →  同步分支  →  评估与计划  →  Codex 开发  →  专业测试  →  运行验证  →  人工验收  →  提交推送与通知"),9.5,True,"1F4E78")
+add_table(doc,["关键节点","产品行为","人工责任"],[
+    ["任务进入","录入设计、文字需求或 Bug；可关联禅道事项和补充附件","确认业务目标与所属项目"],
+    ["开发准备","核对 remote、同步远程分支、选择新建或已有分支；未提交改动时阻断并允许显式继续","确认工作区和分支选择"],
+    ["开发执行","冻结评估对象并调用 Codex；Bug 可暂停补充截图、日志、文字后自动续跑","补充关键证据，处理高风险决策"],
+    ["独立验证","测试 Skill 执行类型、规范、构建、用例和页面验证；三道硬闸校验追踪、证据和差异","抽查关键行为与视觉体验"],
+    ["运行验收","可由 Studio 启动项目，也可直接使用已经运行的项目自行验证","明确确认通过或退回修复"],
+    ["交付留痕","验收通过后提交并推送，记录日志、快照和结果，按配置发送完成通知","保留现有发布审批与上线责任"],
+],[3.0,7.4,4.6])
+
+doc.add_heading("六 质量与治理底座",1)
 doc.add_heading("三道硬闸",2)
 for x in [
     "追踪闸：核心需求必须连接计划步骤 预计文件 测试用例和验证证据。",
@@ -117,7 +132,7 @@ doc.add_paragraph("按任务风险和操作类型分配自主度。低风险重�
 doc.add_heading("证据优先",2)
 doc.add_paragraph("所有放行结论绑定需求版本 计划哈希 代码快照 测试 Skill 版本 环境和原始证据。结果可以被复用，但只能在身份和范围完全一致时复用。")
 
-doc.add_heading("六 典型使用场景",1)
+doc.add_heading("七 典型使用场景",1)
 add_table(doc,["场景","未来工作方式","关键收益"],[
     ["常规页面需求","自动生成规格 计划和测试 人工确认后流水线执行","缩短交付周期 降低理解返工"],
     ["线上 Bug","复现证据驱动最小修复 自动回归并保留失败历史","提高响应速度 防止修复扩散"],
@@ -127,7 +142,7 @@ add_table(doc,["场景","未来工作方式","关键收益"],[
     ["新人接入","项目规则 错题和组件模式按任务自动加载","降低学习成本 缩短熟悉周期"],
 ],[3.0,7.2,4.8])
 
-doc.add_heading("七 分阶段建设路线",1)
+doc.add_page_break(); doc.add_heading("八 分阶段建设路线",1)
 add_table(doc,["阶段","时间建议","建设重点","阶段成果"],[
     ["第一阶段 可信闭环","当前至 2 个月","真实项目试点 误报治理 Worktree 隔离 部分测试复用","3 类需求稳定闭环 形成基线指标"],
     ["第二阶段 团队协同","3 至 6 个月","项目接入体检 审计时间线 多级审批 CI 集成 团队规则中心","覆盖多个前端项目 形成统一交付规范"],
@@ -141,7 +156,7 @@ for x in [
     "试点团队能够独立使用，并形成 V1.1 优先级清单。",
 ]: bullet(doc,x)
 
-doc.add_heading("八 度量体系",1)
+doc.add_page_break(); doc.add_heading("九 度量体系",1)
 add_table(doc,["维度","核心指标","判断问题"],[
     ["效率","需求周期 AI 执行耗时 人工确认次数 重复命令减少量","是否真正更快"],
     ["质量","返工次数 门禁拦截数 缺陷逃逸率 回归失败率","是否真正更稳"],
@@ -151,7 +166,7 @@ add_table(doc,["维度","核心指标","判断问题"],[
     ["治理","高风险审批覆盖率 审计完整率 规则过期率","规模化后是否可控"],
 ],[2.8,7.0,5.2])
 
-doc.add_page_break(); doc.add_heading("九 组织落地模式",1)
+doc.add_page_break(); doc.add_heading("十 组织落地模式",1)
 doc.add_paragraph("建议采用小核心团队加项目共建人的方式推进。平台团队维护流程 契约和共性能力，项目代表维护项目规则 测试数据和验收基线，研发与测试共同定义放行标准。")
 add_table(doc,["角色","主要责任","阶段投入"],[
     ["产品或业务负责人","确认需求目标 业务语义和最终验收","关键节点参与"],
@@ -161,7 +176,7 @@ add_table(doc,["角色","主要责任","阶段投入"],[
     ["安全与发布角色","定义高风险操作和发布审批边界","按需参与"],
 ],[3.1,7.1,4.8])
 
-doc.add_heading("十 风险与控制原则",1)
+doc.add_heading("十一 风险与控制原则",1)
 add_table(doc,["风险","控制措施"],[
     ["过度自动化导致责任模糊","保留业务语义 高风险操作和最终发布的人类决策权"],
     ["规则过多拖慢研发","按风险分级执行 记录误报并持续删除低价值门禁"],
@@ -171,11 +186,11 @@ add_table(doc,["风险","控制措施"],[
     ["成本不可控","记录 Token 与运行时间 推动结果复用和风险自适应测试"],
 ],[4.0,11.0])
 
-doc.add_heading("十一 预期终局",1)
+doc.add_heading("十二 预期终局",1)
 lead(doc,"终局形态","每一个研发任务都有明确业务意图 可执行规格 受控变更 独立证据和可追溯决策；每一次失败都会更新项目知识，每一次成功都能沉淀为下一次默认能力。")
-doc.add_paragraph("届时，Tyflow Studio 不只是提升单个开发者效率，而是成为连接产品 研发 测试和交付治理的智能研发基础设施。团队可以在不牺牲质量和责任边界的前提下逐步提升 AI 自主度，把研发能力从个人经验驱动升级为组织系统驱动。")
+doc.add_paragraph("届时，TingYun Studio 不只是提升单个开发者效率，而是成为连接产品 研发 测试和交付治理的智能研发基础设施。团队可以在不牺牲质量和责任边界的前提下逐步提升 AI 自主度，把研发能力从个人经验驱动升级为组织系统驱动。")
 
-doc.add_heading("十二 建议决策",1)
+doc.add_heading("十三 建议决策",1)
 doc.add_paragraph("建议将当前版本确认为 V1 试运行基线，选择 1 至 2 个前端项目开展四周试点；试点期维持现有发布审批制度，以效率 质量 成本和信任数据评审是否进入团队推广阶段。")
 for x in [
     "批准三类代表性需求进入真实试点。",
@@ -185,12 +200,12 @@ for x in [
 ]: bullet(doc,x)
 
 doc.add_page_break(); doc.add_heading("附录 当前起点",1)
-doc.add_paragraph("当前 V1 已具备需求到提交的主流程 三道硬闸 测试结果复用 Tyflow 独立验证和结构化测试契约，并完成完整自动化回归。")
+doc.add_paragraph("当前 V0.2.17 已具备需求到提交的主流程、三道硬闸、专业测试结果复用、Tyflow 独立验证和结构化测试契约，并完成完整自动化回归与打包后冒烟验证。Worktree、多 Agent、企业签名、自动更新、禅道安全回写和多级发布审批仍属于后续建设范围。")
 add_table(doc,["能力","状态"],[
-    ["需求 计划 测试显式追踪","已具备"],["计划文件范围与差异审查","已具备"],["P0 P1 结构化证据","已具备"],["测试前后代码防篡改","已具备"],["TestRequest 与 TestResult V1","已具备"],["完整自动化回归","10 个套件通过 102 项通过 1 项跳过 0 项失败"],
+    ["三类任务入口与项目 Git 管理","已具备"],["Bug 暂停补充与失败重试","已具备"],["需求 计划 测试显式追踪","已具备"],["计划文件范围与差异审查","已具备"],["P0 P1 结构化证据","已具备"],["测试前后代码防篡改","已具备"],["TestRequest 与 TestResult V1","已具备"],["禅道读取 项目映射 完成通知","已具备"],["跨平台客户端","Windows 与 macOS arm64/x64"],["完整自动化回归","14 个套件通过 126 项通过 1 项跳过 0 项失败"],["生产构建与打包后冒烟","通过"],
 ],[7.5,7.5])
 
 for s in doc.sections:
-    p=s.footer.paragraphs[0]; p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_font(p.add_run("Tyflow Studio 智能研发操作系统建设蓝图"),8.5,False,"777777")
-doc.core_properties.title="Tyflow Studio 智能研发操作系统建设蓝图"; doc.core_properties.subject="智能研发平台建设路线"; doc.core_properties.author=""
+    p=s.footer.paragraphs[0]; p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_font(p.add_run("TingYun Studio 智能研发操作系统建设蓝图"),8.5,False,"777777")
+doc.core_properties.title="TingYun Studio 智能研发操作系统建设蓝图"; doc.core_properties.subject="智能研发平台建设路线"; doc.core_properties.author=""
 doc.save(OUT); print(OUT)

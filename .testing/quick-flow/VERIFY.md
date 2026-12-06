@@ -1,0 +1,51 @@
+# L1 live-workspace development — 0.3.10 local preview
+
+## Result and scope
+
+The user's 2026-10-16 instruction is the Oracle in `SPEC.md`: small copy/style/bug tasks must not require a standard assessment, isolated dependency installation, formal testing, fresh browser startup or login. They normally edit the directory already served by the developer's running project. Standard/isolated development and explicitly requested professional testing remain supported.
+
+Implemented the behavior in Studio only. Standalone workflow files, frontend-test skill sources, user business repositories, existing task worktrees and browser profiles were not modified or migrated by this work. No real business task was executed, Git-delivered, or automatically retried.
+
+## Changes
+
+- Persist an explicit optional `workflowMode` (`quick` / `standard`); absent fields preserve old snapshots and direct-Bug compatibility. Changing an unfrozen task's mode invalidates its assessment.
+- New text/Bug intake defaults to L1, current directory/current branch and automation off. Standard flow exposes the existing branch/worktree controls. The quick view does not perform an automatic remote synchronization.
+- Quick Start runs one development Agent stage. Host preflight inspects/freezes the current local commit without fetch, pull, fast-forward, checkout or creating a worktree. The branch must still match. Existing dirty-work confirmation remains mandatory; no reset or cleanup is performed.
+- Current-directory resource locks still serialize concurrent same-directory mutations. Existing isolated parallel task paths remain unchanged.
+- The L1 prompt supplies the original requirement and concise boundaries instead of instructing the Agent to reread the full workflow. It prohibits dependency installation, full test/build suites, browser/server startup, commit/push and unrelated scope. Focused incremental checks and i18n still apply. Missing tools/runtime observations are honestly unexecuted, not invented passes.
+- A quick before/after source guard blocks newly changed dependency/lock, sensitive environment, permission/router/config and deleted-file paths. It does not revert code. This is a conservative post-change path guard, not semantic proof that an arbitrary change is low-risk. The Agent must stop if requirements exceed L1.
+- Both quick and standard unchecked testing finish at manual-review state, not Waiting for tests. The prompt no longer promises a later test provider when the user disabled it.
+- The normal finished view directs the user to their existing browser and displays the actual edited directory. No compulsory start/login/dedicated-browser controls. The quick view hides L2 plan/test previews, collapses successful safety details and uses a two-step intake/edit-and-review path. Failed safeguards remain visible.
+- Automated testing is a separate explicit optional action; the existing source/case/evidence gates still apply. Manual review does not create a formal `VERIFIED` test result. Commit/push still requires an explicit clearly-labelled user action.
+
+## Evidence
+
+- `test-results/quick-flow-red.json`: two actual regressions reproduced in the original service path: quick text rejected by Bug-only policy, and unchecked text remained waiting for tests. An earlier schema-scaffold compile failure is tool-history evidence, not claimed as a product reproduction.
+- `quick-flow-green.json`: two service scenarios passed after implementation.
+- `quick-flow-service-final.json`: four service scenarios passed, including one development call/no dependencies/no analysis/tests, unchecked manual completion, wrong-branch rejection, dirty-work preservation/confirmation, and forbidden package changes retained with a policy failure.
+- `quick-flow-policy.json`: 24 quick-policy/core/workflow checks passed. The final deletion-metadata negative control additionally covers how the actual workspace snapshot represents a removed tracked file.
+- `quick-flow-coverage.json` / `quick-flow-coverage/`: focused quick-policy coverage, Statements/Lines 92.85%, Functions 100%, Branches 78.57%. This is coverage of `src/main/quick-flow.ts`, not whole-application coverage. The remaining branches are standard/direct prompt variants and short-circuit combinations; orchestration behavior has separate service/UI evidence. No overall coverage percentage is invented.
+- `quick-flow-full.json`: first full regression retained two failures. One was a case-sensitive legacy prompt-contract regression (fixed without weakening its assertion). The other was an old expectation that an unchecked task could not explicitly request preview startup; replaced from the user's confirmed new behavior with assertions for no implicit startup, no delivery and manual-review state. A fresh complete run is required below; this failure is not silently overwritten.
+- `quick-flow-ui/result.json`: real Electron renderer + IPC + production service + actual disposable Git checkout with a deterministic CLI subprocess. An already-open Chrome page observed the file update. One development invocation; zero dependency installations and formal tests; no login/start/browser dialog; optional testing remains visible. Example fixture duration 5712ms is NOT real Codex latency or a production speed promise.
+- UI fixture first failed an equivalent locator (`getByLabel` versus observed combobox role); corrected against its actual accessibility tree. Later screenshot capture timed out under background occlusion. The fixture now disables renderer backgrounding only for QA and brings its own window forward. Failures remain in `quick-flow-ui/failure-*.json`; product settings were not changed for this test.
+- Typecheck, ESLint, i18n and production build passed. Latest scan: 717 I18nT calls, 645 translated keys, zero untranslated English.
+- Standards snapshot/audit: `quick-flow-standards.json` and `quick-flow-audit.json`. Candidate scan has zero hard violations and keeps its explicit INCOMPLETE heuristic review result. Relevant new UI follows existing Field/Notice/checkbox/status components and the existing theme; no new UI library or business service/API was introduced.
+
+## Boundaries / review
+
+- This change deliberately separates “code saved, waiting for your review” from formal test completion and release readiness. It does not weaken standalone verification or turn missing browser cases into passes.
+- Only the developer can confirm that their running server serves the displayed current directory and branch. Saving there enables normal project HMR; Studio cannot guarantee a particular dev server's HMR implementation or force it to watch another checkout.
+- A normal already-running browser is not inherently remotely controllable. No personal-profile import, cookie extraction, forced debug startup or hidden takeover was added. Optional automatic takeover requires a supported authorized browser connection; lack of that connection no longer blocks ordinary development. Existing dedicated-browser tools remain opt-in, not the default path.
+- Existing frozen isolated tasks stay in their original directories. No automatic migration/merge into the current checkout was performed. New tasks default to the live-directory mode.
+- Stage safety schema and current-workspace writes warrant human preview before team release. No macOS real-device validation is claimed from Windows fixtures. No GitHub upload/release is authorized or performed in this request.
+- Frontend-test and interaction skills influenced the split between manual/automatic outcomes, the preserved first failures, reuse of local controls and negative scope controls. Their formal release scope is not imposed on the user's own L1 business tasks.
+
+## Final regression and packaged activation
+
+- Fresh `test-results/quick-flow-full-final.json`: 28 suites passed, 292 tests passed, 2 pre-existing platform-specific skips, 0 failures. First-run failures remain separate. Final log/cosmetic refinements are additionally exercised by the final packaged UI flow.
+- Final source UI rerun (`quick-flow-ui/result.json`) passed in 5167ms with the controlled CLI fixture, including hidden L2 plan/test preview buttons. No real Codex latency claim is made.
+- A preliminary package attempt failed because a concurrent source rebuild replaced hashed renderer assets while the packager held its earlier file list (`ENOENT BrowserTestDrawer-DRs9T7qQ.js`). No failed package was installed. A fresh final versioned build completed with its dist output frozen. `quick-flow-package-source.json` confirms all 10 dist files match app.asar byte-for-byte and all five runtime manifest fields match; builder-pruned development metadata is intentionally not compared.
+- Final portable ZIP: `release/TingYun-Studio-0.3.10-Windows-x64-portable.zip`, 192925020 bytes, SHA256 `4f079c7b764ee791a37d2877974c82f705b8e8c73f847fb716938bb7949ddb7f`. `test-results/portable-update.json` passed streamed download, platform/hash validation, native extraction, app/skill version verification, side-by-side installation, rollback selection and fixture user-data preservation.
+- Actual final packaged renderer/service UI (`quick-flow-packaged-ui/result.json`) passed: current-directory edit, current branch preserved, one deterministic development invocation, zero dependency installations/formal tests, no startup/login dialog, already-open fixture page observed the edit, optional testing visible. Controlled 4320ms fixture timing is not actual Codex latency.
+- Packaged startup smoke passed with ready/bootstrapServed/visible true and minimized false. Evidence: `D:/UserData/tingyun/Temp/tyflow-visible-smoke-10b853de-e99b-4aa9-a371-13921e06b544/smoke.json`.
+- Local activation completed at 2026-10-16 10:55 (UTC+8). Normal-close replacement only after confirming no active/queued tasks and saved drawer fields. Running executable: `release/build-0.3.10-local-quick-flow-final-20261016/win-unpacked/TingYun Studio.exe`, PID 11924, responding true. Desktop shortcut updated; 10 task identities preserved, credentials SHA unchanged, original tasks not retried, previous executable retained. Backup: `C:/Users/tingyun/AppData/Roaming/TingYun Studio/updates/manual-backups/local-0.3.10-20261016-105524`.
